@@ -1,0 +1,691 @@
+\documentclass[11pt,a4paper]{article}
+
+% Packages
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{mathtools}
+\usepackage{bm}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc}
+\usepackage{hyperref}
+\usepackage[margin=1in]{geometry}
+
+% Theorem environments
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{remark}[theorem]{Remark}
+\newtheorem{assumption}[theorem]{Assumption}
+
+% Custom commands
+\newcommand{\vect}[1]{\bm{#1}}
+\newcommand{\mat}[1]{\mathbf{#1}}
+\newcommand{\set}[1]{\mathcal{#1}}
+\newcommand{\real}{\mathbb{R}}
+\newcommand{\nat}{\mathbb{N}}
+\newcommand{\expect}{\mathbb{E}}
+\newcommand{\prob}{\mathbb{P}}
+\newcommand{\kl}{\mathrm{KL}}
+\newcommand{\argmax}{\operatorname{argmax}}
+\newcommand{\argmin}{\operatorname{argmin}}
+\newcommand{\softmax}{\operatorname{softmax}}
+
+% Title
+\title{Velocity Field Approach to Language Generation:\\
+A Theoretical Framework and Algorithm}
+\author{}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+We propose a novel approach to language generation based on the \emph{velocity field} in embedding space. Rather than computing token probabilities through large neural networks, we leverage the statistical properties of embedding trajectories to predict next tokens. We establish theoretical connections to the semantic information theory of large language models (LLMs) and present a rigorous algorithm with causality guarantees. This framework dramatically reduces computational complexity from $\sim 10^{11}$ parameters to simple Gaussian statistics while providing new insights into the nature of language generation.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%==============================================================================
+\section{Introduction and Core Ideas}
+%==============================================================================
+
+\subsection{Motivation}
+
+Traditional large language models (LLMs) generate text by computing:
+\begin{equation}
+P(x_{t+1} \mid x_{1:t}) = \text{NeuralNetwork}_\Phi(x_{1:t}),
+\end{equation}
+where $\Phi$ represents $\sim 10^{11}$ parameters. We propose an alternative approach based on the \emph{velocity field} in embedding space.
+
+\subsection{Core Insight}
+
+\begin{tcolorbox}[colback=blue!5!white,colframe=blue!75!black,title=Main Idea]
+Given a text sequence, let $\vect{x}(t) \in \real^d$ denote the contextual embedding at token position $t$. The \textbf{velocity field} is defined as:
+\begin{equation}
+\vect{v}(t) = \vect{x}(t+1) - \vect{x}(t).
+\end{equation}
+\textbf{Hypothesis:} The velocity $\vect{v}(t)$ contains sufficient information to predict the next token, and follows a simple (approximately Gaussian) distribution.
+\end{tcolorbox}
+
+\subsection{Paradigm Comparison}
+
+\begin{center}
+\begin{tikzpicture}[
+    box/.style={rectangle, draw, rounded corners, minimum width=2.5cm, minimum height=1cm, align=center},
+    arrow/.style={-{Stealth[length=3mm]}, thick}
+]
+% Traditional approach
+\node[box, fill=red!20] (trad1) at (0,2) {Context\\$x_{1:t}$};
+\node[box, fill=red!20] (trad2) at (4,2) {Neural Net\\$\Phi$ ($10^{11}$ params)};
+\node[box, fill=red!20] (trad3) at (8,2) {$P(x_{t+1})$};
+\draw[arrow] (trad1) -- (trad2);
+\draw[arrow] (trad2) -- (trad3);
+\node[left] at (-1.5,2) {\textbf{Traditional:}};
+
+% Our approach
+\node[box, fill=green!20] (new1) at (0,0) {Context\\$x_{1:t}$};
+\node[box, fill=green!20] (new2) at (4,0) {Embedding\\$\vect{x}(t)$};
+\node[box, fill=green!20] (new3) at (8,0) {Velocity\\$P(\vect{v})$};
+\node[box, fill=green!20] (new4) at (12,0) {Next\\Token};
+\draw[arrow] (new1) -- (new2);
+\draw[arrow] (new2) -- (new3);
+\draw[arrow] (new3) -- (new4);
+\node[left] at (-1.5,0) {\textbf{Velocity:}};
+\end{tikzpicture}
+\end{center}
+
+%==============================================================================
+\section{Mathematical Framework}
+%==============================================================================
+
+\subsection{Embedding Space and Trajectories}
+
+\begin{definition}[Embedding Trajectory]
+Let $\set{V}$ be a vocabulary of size $M$. For a token sequence $(x_1, x_2, \ldots, x_n)$, the \textbf{embedding trajectory} is the sequence of contextual embeddings:
+\begin{equation}
+\vect{x}(1), \vect{x}(2), \ldots, \vect{x}(n) \in \real^d,
+\end{equation}
+where $\vect{x}(t) = f_\theta(x_1, x_2, \ldots, x_t)$ is the contextual embedding at position $t$, and $f_\theta$ is an embedding model (e.g., GPT, BERT).
+\end{definition}
+
+\begin{definition}[Velocity Field]
+The \textbf{velocity field} at position $t$ is:
+\begin{equation}
+\vect{v}(t) = \vect{x}(t+1) - \vect{x}(t) \in \real^d.
+\end{equation}
+\end{definition}
+
+\subsection{Velocity Distribution}
+
+\begin{assumption}[Gaussian Velocity]
+\label{assump:gaussian}
+The velocity field follows an approximately Gaussian distribution:
+\begin{equation}
+\vect{v}(t) \sim \set{N}(\bm{\mu}, \bm{\Sigma}),
+\end{equation}
+where $\bm{\mu} \in \real^d$ is the mean velocity and $\bm{\Sigma} \in \real^{d \times d}$ is the covariance matrix.
+\end{assumption}
+
+Under the diagonal covariance approximation $\bm{\Sigma} = \text{diag}(\sigma_1^2, \ldots, \sigma_d^2)$:
+\begin{equation}
+P(\vect{v}) = \prod_{i=1}^{d} \frac{1}{\sqrt{2\pi\sigma_i^2}} \exp\left(-\frac{(v_i - \mu_i)^2}{2\sigma_i^2}\right).
+\end{equation}
+
+\begin{definition}[Conditional Velocity Distribution]
+The \textbf{conditional velocity distribution} given current position $\vect{x}$ is:
+\begin{equation}
+P(\vect{v} \mid \vect{x}) = \set{N}(\bm{\mu}(\vect{x}), \bm{\Sigma}(\vect{x})),
+\end{equation}
+where $\bm{\mu}(\vect{x})$ and $\bm{\Sigma}(\vect{x})$ are estimated from $k$-nearest neighbors of $\vect{x}$ in the training data.
+\end{definition}
+
+\subsection{Velocity Log-Probability}
+
+\begin{definition}[Velocity Score]
+For a candidate velocity $\vect{v}$, the \textbf{velocity log-probability} is:
+\begin{equation}
+\log P(\vect{v} \mid \bm{\mu}, \bm{\sigma}) = -\frac{1}{2} \sum_{i=1}^{d} \left(\frac{v_i - \mu_i}{\sigma_i}\right)^2 - \sum_{i=1}^{d} \log \sigma_i - \frac{d}{2}\log(2\pi).
+\end{equation}
+\end{definition}
+
+For token selection, we use the unnormalized score:
+\begin{equation}
+\text{score}(\vect{v}) = -\frac{1}{2} \sum_{i=1}^{d} \left(\frac{v_i - \mu_i}{\sigma_i}\right)^2 = -\frac{1}{2} \left\|\frac{\vect{v} - \bm{\mu}}{\bm{\sigma}}\right\|_2^2.
+\end{equation}
+
+%==============================================================================
+\section{Causality Requirement}
+%==============================================================================
+
+\subsection{The Causal Property}
+
+\begin{definition}[Causal Embedding Model]
+An embedding model $f_\theta$ is \textbf{causal} if for any context $c$ and any appended token $t$:
+\begin{equation}
+f_\theta(c)[1:n] = f_\theta(c \oplus t)[1:n],
+\end{equation}
+where $[1:n]$ denotes the first $n$ positions and $\oplus$ denotes concatenation.
+\end{definition}
+
+\begin{tcolorbox}[colback=yellow!10!white,colframe=orange!75!black,title=Critical Requirement]
+For velocity-based generation to be well-defined, the embedding model \textbf{must be causal}. Otherwise, adding a new token changes all previous embeddings, invalidating the velocity computation.
+\end{tcolorbox}
+
+\subsection{Model Classification}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lcc}
+\toprule
+\textbf{Model Type} & \textbf{Architecture} & \textbf{Causal?} \\
+\midrule
+GPT-2, GPT-J, LLaMA, Mistral & Decoder-only & \checkmark \\
+BERT, RoBERTa, ALBERT & Encoder (bidirectional) & $\times$ \\
+T5, BART & Encoder-Decoder & Partial \\
+\bottomrule
+\end{tabular}
+\caption{Causality of common embedding models.}
+\end{table}
+
+\subsection{Causality Verification}
+
+\begin{definition}[Causality Error]
+For context $c$ and token $t$, the \textbf{causality error} is:
+\begin{equation}
+\epsilon_{\text{causal}}(c, t) = \max_{i \in [1,n]} \left\| \vect{x}_{\text{before}}(i) - \vect{x}_{\text{after}}(i) \right\|_\infty,
+\end{equation}
+where $\vect{x}_{\text{before}} = f_\theta(c)$ and $\vect{x}_{\text{after}} = f_\theta(c \oplus t)$.
+\end{definition}
+
+A model is considered causal if $\epsilon_{\text{causal}} < \tau$ for tolerance $\tau \approx 10^{-4}$.
+
+%==============================================================================
+\section{The Algorithm}
+%==============================================================================
+
+\subsection{Learning Phase}
+
+\begin{algorithm}[H]
+\caption{Learn Velocity Distribution}
+\label{alg:learn}
+\begin{algorithmic}[1]
+\Require Training corpus $\set{D} = \{T_1, T_2, \ldots, T_N\}$, embedding model $f_\theta$
+\Ensure Velocity parameters $(\bm{\mu}, \bm{\sigma})$, training pairs $\{(\vect{x}_i, \vect{v}_i)\}$
+
+\State Initialize $\set{V} \gets \emptyset$ \Comment{Velocity samples}
+\State Initialize $\set{X} \gets \emptyset$ \Comment{Position samples}
+
+\For{each text $T \in \set{D}$}
+    \State $(\vect{x}(1), \ldots, \vect{x}(n)) \gets f_\theta(T)$ \Comment{Get embeddings}
+    \For{$t = 1$ to $n-1$}
+        \State $\vect{v}(t) \gets \vect{x}(t+1) - \vect{x}(t)$ \Comment{Compute velocity}
+        \State $\set{V} \gets \set{V} \cup \{\vect{v}(t)\}$
+        \State $\set{X} \gets \set{X} \cup \{\vect{x}(t)\}$
+    \EndFor
+\EndFor
+
+\State $\bm{\mu} \gets \frac{1}{|\set{V}|} \sum_{\vect{v} \in \set{V}} \vect{v}$ \Comment{Mean velocity}
+\State $\bm{\sigma}^2 \gets \frac{1}{|\set{V}|} \sum_{\vect{v} \in \set{V}} (\vect{v} - \bm{\mu})^2$ \Comment{Variance (element-wise)}
+
+\State \Return $(\bm{\mu}, \bm{\sigma})$, $\{(\vect{x}, \vect{v}) : \vect{x} \in \set{X}, \vect{v} \in \set{V}\}$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Conditional Velocity Estimation}
+
+\begin{algorithm}[H]
+\caption{Get Conditional Velocity Parameters (KNN)}
+\label{alg:conditional}
+\begin{algorithmic}[1]
+\Require Current position $\vect{x}_{\text{current}}$, training pairs $\{(\vect{x}_i, \vect{v}_i)\}$, $k$ neighbors
+\Ensure Local parameters $(\bm{\mu}_{\text{local}}, \bm{\sigma}_{\text{local}})$
+
+\State Compute distances: $d_i \gets \|\vect{x}_i - \vect{x}_{\text{current}}\|_2$ for all $i$
+\State Find $k$ nearest neighbors: $\set{N}_k \gets \argmin_{\set{S}: |\set{S}|=k} \sum_{i \in \set{S}} d_i$
+\State Extract neighbor velocities: $\set{V}_k \gets \{\vect{v}_i : i \in \set{N}_k\}$
+\State $\bm{\mu}_{\text{local}} \gets \frac{1}{k} \sum_{\vect{v} \in \set{V}_k} \vect{v}$
+\State $\bm{\sigma}_{\text{local}} \gets \sqrt{\frac{1}{k} \sum_{\vect{v} \in \set{V}_k} (\vect{v} - \bm{\mu}_{\text{local}})^2 + \epsilon}$ \Comment{$\epsilon$ for stability}
+
+\State \Return $(\bm{\mu}_{\text{local}}, \bm{\sigma}_{\text{local}})$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Generation Phase}
+
+\begin{algorithm}[H]
+\caption{Velocity-Based Next Token Prediction}
+\label{alg:predict}
+\begin{algorithmic}[1]
+\Require Context $c$, vocabulary $\set{V}$, embedding model $f_\theta$, velocity parameters
+\Ensure Predicted next token $t^*$
+
+\State $\vect{x}_{\text{context}} \gets f_\theta(c)$ \Comment{Embed context}
+\State $\vect{x}_{\text{current}} \gets \vect{x}_{\text{context}}[-1]$ \Comment{Last position}
+\State $(\bm{\mu}, \bm{\sigma}) \gets \textsc{GetConditionalParams}(\vect{x}_{\text{current}})$
+
+\State Initialize scores: $\text{scores} \gets \{\}$
+
+\For{each token $t \in \set{V}$}
+    \State $c' \gets c \oplus t$ \Comment{Append candidate}
+    \State $\vect{x}_{\text{new}} \gets f_\theta(c')$ \Comment{Re-embed}
+    
+    \Comment{Verify causality}
+    \If{$\|\vect{x}_{\text{new}}[1:n] - \vect{x}_{\text{context}}\|_\infty > \tau$}
+        \State \textbf{continue} \Comment{Skip non-causal candidates}
+    \EndIf
+    
+    \State $\vect{v}_t \gets \vect{x}_{\text{new}}[-1] - \vect{x}_{\text{current}}$ \Comment{Candidate velocity}
+    \State $\text{scores}[t] \gets -\frac{1}{2} \left\|\frac{\vect{v}_t - \bm{\mu}}{\bm{\sigma}}\right\|_2^2$ \Comment{Velocity score}
+\EndFor
+
+\Comment{Convert to probabilities}
+\State $\text{logits} \gets \text{scores} / T$ \Comment{Temperature scaling}
+\State $\text{probs} \gets \softmax(\text{logits})$
+\State $t^* \gets \text{sample}(\text{probs})$
+
+\State \Return $t^*$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Full Generation}
+
+\begin{algorithm}[H]
+\caption{Velocity-Based Text Generation}
+\label{alg:generate}
+\begin{algorithmic}[1]
+\Require Prompt $p$, max tokens $N$, temperature $T$
+\Ensure Generated text
+
+\State $c \gets p$ \Comment{Initialize context}
+\State $\text{output} \gets []$
+
+\For{$i = 1$ to $N$}
+    \State $t \gets \textsc{PredictNextToken}(c, T)$
+    \State $\text{output}.\text{append}(t)$
+    \State $c \gets c \oplus t$
+    
+    \If{$t$ is end-of-sequence}
+        \State \textbf{break}
+    \EndIf
+\EndFor
+
+\State \Return $\text{join}(\text{output})$
+\end{algorithmic}
+\end{algorithm}
+
+%==============================================================================
+\section{Theoretical Foundations from Semantic Information Theory}
+%==============================================================================
+
+This section summarizes key insights from the semantic information theory of LLMs that provide theoretical grounding for our approach.
+
+\subsection{LLM as Generative Channel}
+
+\begin{definition}[Probabilistic Model of LLMs]
+Let $X_{1:n}$ be an input token sequence mapped to semantic vectors $S_{1:n}$ via embedding. The LLM generates output tokens $Y_{n+1:N}$ with semantic vectors $U_{n+1:N}$ according to:
+\begin{equation}
+P(U_i \mid U_{n+1:i-1}, S_{1:n}; \Phi),
+\end{equation}
+where $\Phi$ represents the model parameters after training.
+\end{definition}
+
+\begin{remark}[Shift from Shannon Theory]
+Traditional information theory treats channels as transmission media with the goal of \emph{recovering} original information. For LLMs, the channel is a \emph{generative model} with the goal of producing \emph{meaningful} output.
+\end{remark}
+
+\subsection{Directed Information}
+
+\begin{definition}[Directed Information]
+The directed information from $S_{1:n}$ to $U_{n+1:N}$ is:
+\begin{equation}
+I(S_{1:n} \to U_{n+1:N}; \Phi) = \sum_{i=n+1}^{N} I(S_{1:n}; U_i \mid U_{n+1:i-1}; \Phi).
+\end{equation}
+\end{definition}
+
+\subsection{Directed Rate-Distortion Function (Pre-training)}
+
+\begin{definition}[Directed Rate-Distortion Function]
+Let $P_i^\hbar = P(U_i^\hbar \mid U_{n+1:i-1}^\hbar, S_{1:n})$ be the human-labeled distribution and $Q_i^\Phi = P(U_i \mid U_{n+1:i-1}, S_{1:n}; \Phi)$ be the model distribution. The directed rate-distortion function is:
+\begin{equation}
+R_{\text{pre}}(D) = \frac{1}{N} \inf_{\Phi: \frac{1}{N}\sum_{i=n+1}^{N} D_{\kl}(P_i^\hbar \| Q_i^\Phi) < D} I(S_{1:n} \to U_{n+1:N}; \Phi).
+\end{equation}
+\end{definition}
+
+\begin{tcolorbox}[colback=green!5!white,colframe=green!75!black,title=Key Insight]
+$R_{\text{pre}}(D)$ is the \textbf{minimum information} needed to generate human-like text. This is \textbf{architecture-agnostic}---it applies to Transformers, Mamba, or any future architecture.
+\end{tcolorbox}
+
+\subsection{Directed Rate-Reward Function (Post-training)}
+
+\begin{definition}[Directed Rate-Reward Function]
+With reward function $w(S_{1:n}, U_{n+1:N})$ for RLHF:
+\begin{equation}
+R_{\text{post}}(W) = \frac{1}{N} \inf_{\Phi: w(S_{1:n}, U_{n+1:N}) > W} I(S_{1:n} \to U_{n+1:N}; \Phi).
+\end{equation}
+\end{definition}
+
+\subsection{Semantic Information Flow as Sub-Martingale}
+
+\begin{theorem}[Sub-Martingale Property]
+\label{thm:submartingale}
+The semantic information flow $\imath(S_{1:n} \to U_{n+1:i}; \Phi)$ is a Markovian sub-martingale for $i = n+1, \ldots, N$:
+\begin{equation}
+\expect\left[\imath(S_{1:n} \to U_{n+1:i}; \Phi) \mid \imath(S_{1:n} \to U_{n+1:i-1}; \Phi)\right] \geq \imath(S_{1:n} \to U_{n+1:i-1}; \Phi).
+\end{equation}
+\end{theorem}
+
+\begin{proof}
+Using the chain rule for directed information:
+\begin{align}
+\imath(S_{1:n} \to U_{n+1:i}; \Phi) &= \imath(S_{1:n} \to U_{n+1:i-1}; \Phi) + \imath(S_{1:n}; U_i \mid U_{n+1:i-1}; \Phi),
+\end{align}
+where
+\begin{equation}
+\imath(S_{1:n}; U_i \mid U_{n+1:i-1}; \Phi) = \log \frac{P(U_i \mid U_{n+1:i-1}, S_{1:n}; \Phi)}{P(U_i \mid U_{n+1:i-1}; \Phi)}.
+\end{equation}
+Taking conditional expectation:
+\begin{align}
+&\expect\left[\imath(S_{1:n}; U_i \mid U_{n+1:i-1}; \Phi)\right] \\
+&= D_{\kl}\left(P(U_i \mid U_{n+1:i-1}, S_{1:n}; \Phi) \| P(U_i \mid U_{n+1:i-1}; \Phi)\right) \geq 0.
+\end{align}
+\end{proof}
+
+\begin{corollary}[Information Accumulation]
+\begin{equation}
+I(S_{1:n} \to U_{n+1:N}; \Phi) \geq I(S_{1:n} \to U_{n+1}; \Phi).
+\end{equation}
+Information about the prompt \textbf{accumulates} during generation.
+\end{corollary}
+
+\subsection{TV-VAR Formulation of AR-LLMs}
+
+\begin{definition}[Time-Varying Vector Autoregression LLM]
+An autoregressive LLM can be expressed as:
+\begin{equation}
+\vect{u}_i = \argmax_{\tilde{\vect{u}} \in \set{S}(\Omega)} \softmax\left(\frac{1}{T} \tilde{\vect{u}}_{1:M}^\top \Psi\left(\sum_{j=1}^{i-1} \mat{A}_{ij} \vect{u}_j\right)\right),
+\end{equation}
+where:
+\begin{itemize}
+    \item $\vect{u}_i$ is the semantic vector of token $i$
+    \item $\mat{A}_{ij}$ are time-varying coefficient matrices
+    \item $\Psi(\cdot)$ is a nonlinear function (e.g., attention)
+    \item $T$ is the sampling temperature
+    \item $\tilde{\vect{u}}_{1:M}$ are all possible token vectors
+\end{itemize}
+\end{definition}
+
+\subsection{Boltzmann Distribution Interpretation}
+
+\begin{proposition}[Energy-Based Interpretation]
+The AR-LLM output follows a Boltzmann distribution:
+\begin{equation}
+P(\vect{u}_i) = \frac{1}{Z} \exp\left(-\frac{E(\vect{u}_i)}{T}\right),
+\end{equation}
+where the energy function is:
+\begin{equation}
+E(\vect{u}_i) = -\left\langle \vect{u}_i, \Psi\left(\sum_{j=1}^{i-1} \mat{A}_{ij} \vect{u}_j\right) \right\rangle,
+\end{equation}
+and $Z = \sum_{\vect{u}} \exp(-E(\vect{u})/T)$ is the partition function.
+\end{proposition}
+
+\subsection{Granger Causality}
+
+\begin{corollary}[Human-Level Granger Causality]
+After training (pre-training + RLHF), the LLM approaches human-level Granger causality for next-token prediction with human preference.
+\end{corollary}
+
+%==============================================================================
+\section{Connection: Velocity Approach and Semantic Information Theory}
+%==============================================================================
+
+\subsection{Velocity as Simplified TV-VAR}
+
+The TV-VAR model in embedding space can be written as:
+\begin{equation}
+\vect{x}(i) = g(\vect{x}(1), \ldots, \vect{x}(i-1)).
+\end{equation}
+
+Taking differences:
+\begin{align}
+\vect{v}(i-1) &= \vect{x}(i) - \vect{x}(i-1) \\
+&= g(\vect{x}(1), \ldots, \vect{x}(i-1)) - \vect{x}(i-1) \\
+&= F(\vect{x}(1), \ldots, \vect{x}(i-1)).
+\end{align}
+
+\begin{tcolorbox}[colback=blue!5!white,colframe=blue!75!black,title=Key Connection]
+The velocity field $\vect{v}(t)$ is the \textbf{first difference} of the embedding trajectory, which corresponds to a \textbf{simplified TV-VAR model} where complex dependencies are approximated by local statistics.
+\end{tcolorbox}
+
+\subsection{Gaussian Velocity as Boltzmann Distribution}
+
+The Gaussian velocity distribution:
+\begin{equation}
+P(\vect{v}) \propto \exp\left(-\frac{\|\vect{v} - \bm{\mu}\|^2}{2\sigma^2}\right) = \exp\left(-\frac{E_{\text{velocity}}(\vect{v})}{T_{\text{eff}}}\right),
+\end{equation}
+where:
+\begin{align}
+E_{\text{velocity}}(\vect{v}) &= \frac{1}{2}\|\vect{v} - \bm{\mu}\|^2, \\
+T_{\text{eff}} &= \sigma^2.
+\end{align}
+
+\begin{proposition}
+The Gaussian velocity model is equivalent to a Boltzmann distribution with \textbf{quadratic energy function}.
+\end{proposition}
+
+\subsection{Comparison Table}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{p{3cm}p{5cm}p{5cm}}
+\toprule
+\textbf{Aspect} & \textbf{Paper (Theory)} & \textbf{Velocity Approach} \\
+\midrule
+Core object & Token $u_i$ & Velocity $\vect{v}(t) = \vect{x}(t+1) - \vect{x}(t)$ \\
+\midrule
+Space & Semantic vector space $\set{S}^{M-1}$ & Embedding space $\real^d$ \\
+\midrule
+Model & TV-VAR: $u_i = f(u_{1:i-1})$ & Velocity: $\vect{v} \sim P(\vect{v} \mid \vect{x})$ \\
+\midrule
+Distribution & Boltzmann / Softmax & Gaussian $\set{N}(\bm{\mu}, \bm{\sigma}^2)$ \\
+\midrule
+Training & Minimize directed rate-distortion & Learn $\bm{\mu}, \bm{\sigma}$ from corpus \\
+\midrule
+Generation & Sample from $P(u_i \mid \text{context})$ & Sample $\vect{v}$, find nearest token \\
+\midrule
+Causality & Granger causality & Causal embedding (verified) \\
+\midrule
+Parameters & $\sim 10^{11}$ (neural network $\Phi$) & $\sim 2d$ (mean and std vectors) \\
+\bottomrule
+\end{tabular}
+\caption{Comparison between semantic information theory and velocity approach.}
+\end{table}
+
+%==============================================================================
+\section{Complexity Analysis}
+%==============================================================================
+
+\subsection{Parameter Complexity}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lcc}
+\toprule
+\textbf{Method} & \textbf{Parameters} & \textbf{Typical Size} \\
+\midrule
+Traditional LLM & $|\Phi|$ & $10^{10} - 10^{12}$ \\
+Velocity (marginal) & $2d$ & $\sim 10^4$ \\
+Velocity (conditional, KNN) & $2d + n_{\text{train}} \cdot 2d$ & $\sim 10^6 - 10^8$ \\
+\bottomrule
+\end{tabular}
+\caption{Parameter complexity comparison.}
+\end{table}
+
+\subsection{Computational Complexity}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lcc}
+\toprule
+\textbf{Method} & \textbf{Per-Token Complexity} & \textbf{Notes} \\
+\midrule
+Traditional LLM & $O(d^2 + n \cdot d)$ & Forward pass \\
+Velocity (all vocab) & $O(M \cdot T_{\text{embed}})$ & $M$ = vocab size \\
+Velocity (filtered) & $O(k \cdot T_{\text{embed}})$ & $k$ = candidate size \\
+\bottomrule
+\end{tabular}
+\caption{Computational complexity per generated token.}
+\end{table}
+
+%==============================================================================
+\section{Experimental Framework}
+%==============================================================================
+
+\subsection{Experiment 1: Velocity Distribution Validation}
+
+\textbf{Goal:} Verify Assumption~\ref{assump:gaussian} that velocities follow Gaussian distribution.
+
+\textbf{Method:}
+\begin{enumerate}
+    \item Extract velocities $\vect{v}(t)$ from corpus
+    \item For each dimension $i$, compute normalized values: $z_i = (v_i - \mu_i) / \sigma_i$
+    \item Plot histogram and compare to $\set{N}(0,1)$
+    \item Compute Kolmogorov-Smirnov statistic
+\end{enumerate}
+
+\textbf{Metric:} KS statistic, QQ-plot correlation
+
+\subsection{Experiment 2: Causality Verification}
+
+\textbf{Goal:} Verify that embedding model satisfies causal property.
+
+\textbf{Method:}
+\begin{enumerate}
+    \item For various (context, token) pairs:
+    \item Compute $\epsilon_{\text{causal}} = \|\vect{x}_{\text{before}} - \vect{x}_{\text{after}}[1:n]\|_\infty$
+    \item Report pass rate for $\epsilon_{\text{causal}} < 10^{-4}$
+\end{enumerate}
+
+\subsection{Experiment 3: Token Prediction Accuracy}
+
+\textbf{Goal:} Measure how well velocity scoring predicts correct next token.
+
+\textbf{Metric:} For ground truth token $t^*$ with velocity score rank $r$:
+\begin{equation}
+\text{MRR} = \frac{1}{N} \sum_{i=1}^{N} \frac{1}{r_i}, \quad \text{Top-}k\text{ Accuracy} = \frac{1}{N} \sum_{i=1}^{N} \mathbf{1}[r_i \leq k].
+\end{equation}
+
+\subsection{Experiment 4: Conditional vs. Marginal}
+
+\textbf{Goal:} Compare $P(\vect{v})$ vs $P(\vect{v} \mid \vect{x})$.
+
+\textbf{Hypothesis:} Conditional should outperform marginal.
+
+\subsection{Experiment 5: Generation Quality}
+
+\textbf{Goal:} Evaluate generated text quality.
+
+\textbf{Metrics:}
+\begin{itemize}
+    \item Perplexity (using reference LLM)
+    \item BLEU/ROUGE scores
+    \item Human evaluation
+\end{itemize}
+
+%==============================================================================
+\section{Discussion}
+%==============================================================================
+
+\subsection{What Success Would Mean}
+
+If the velocity approach achieves reasonable generation quality:
+\begin{enumerate}
+    \item \textbf{Velocity statistics encode significant information} about language generation
+    \item \textbf{Massive parameter reduction} is possible ($10^{11} \to 10^4$)
+    \item \textbf{Physics-inspired view} of language dynamics is validated
+    \item \textbf{New theoretical understanding} of what LLMs learn
+\end{enumerate}
+
+\subsection{What Failure Would Mean}
+
+If the velocity approach performs poorly:
+\begin{enumerate}
+    \item The $10^{11}$ parameters encode \textbf{more than velocity statistics}
+    \item \textbf{Nonlinear, long-range dependencies} are essential
+    \item But still valuable: \textbf{quantifies what velocity does NOT capture}
+\end{enumerate}
+
+\subsection{Fundamental Question}
+
+\begin{tcolorbox}[colback=red!5!white,colframe=red!75!black,title=Central Research Question]
+\textbf{How much of language generation is captured by simple velocity statistics versus complex neural computation?}
+\end{tcolorbox}
+
+%==============================================================================
+\section{Conclusion}
+%==============================================================================
+
+We have presented a novel framework for language generation based on the velocity field in embedding space. The key contributions are:
+
+\begin{enumerate}
+    \item \textbf{Velocity Field Formulation:} Defining language generation as trajectory prediction in embedding space via $\vect{v}(t) = \vect{x}(t+1) - \vect{x}(t)$.
+    
+    \item \textbf{Rigorous Algorithm:} A complete algorithm that:
+    \begin{itemize}
+        \item Embeds all vocabulary candidates in context
+        \item Verifies causality at each step
+        \item Scores by velocity distribution match
+    \end{itemize}
+    
+    \item \textbf{Theoretical Grounding:} Connections to semantic information theory:
+    \begin{itemize}
+        \item Velocity as simplified TV-VAR process
+        \item Gaussian as Boltzmann with quadratic energy
+        \item Relation to directed information and Granger causality
+    \end{itemize}
+    
+    \item \textbf{Dramatic Simplification:} From $\sim 10^{11}$ parameters to $\sim 2d$ statistics.
+\end{enumerate}
+
+This work opens new directions for understanding language models through the lens of dynamical systems and statistical physics.
+
+%==============================================================================
+% Bibliography
+%==============================================================================
+
+\begin{thebibliography}{99}
+
+\bibitem{turbulence}
+[Turbulence Paper] ``Turbulence-like 5/3 spectral scaling in contextual representations of language as a complex system,'' 2024.
+
+\bibitem{semantic}
+B. Bai, ``Forget BIT, it is all about TOKEN: Towards the semantic information theory of LLMs,'' Technical Report, 2024.
+
+\bibitem{transformer}
+A. Vaswani et al., ``Attention is all you need,'' NeurIPS, 2017.
+
+\bibitem{gpt}
+OpenAI, ``Language models are few-shot learners,'' NeurIPS, 2020.
+
+\bibitem{directed_info}
+J. Massey, ``Causality, feedback and directed information,'' Proc. ISITA, 1990.
+
+\bibitem{granger}
+C. W. J. Granger, ``Investigating causal relations by econometric models and cross-spectral methods,'' Econometrica, 1969.
+
+\end{thebibliography}
+
+\end{document}

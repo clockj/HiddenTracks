@@ -1,0 +1,7 @@
+/doc/*
+!/doc/*.tex
+!/doc/*.bib
+!/doc/*.sty
+!/doc/*.pdf
+!/doc/Fig/
+/Results/

@@ -1,0 +1,440 @@
+\documentclass[11pt]{article}
+\usepackage{amsmath, amssymb, amsthm}
+\usepackage{physics}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{geometry}
+\usepackage{float}
+\geometry{margin=1in}
+
+\title{Statistical Mechanics of LLM Embedding Spaces: \\
+       A Framework for Discovering Universal Laws}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We propose a systematic framework for studying the statistical properties of Large Language Model (LLM) embedding spaces, treating them as dynamical systems. By defining position (embedding) and velocity (embedding change) variables, we outline measurements of marginal distributions, correlation functions, and dynamical relationships. The goal is to discover universal laws that may enable simpler text generation models.
+\end{abstract}
+
+%=============================================================================
+\section{Introduction and Motivation}
+%=============================================================================
+
+Current LLMs use transformer architectures with enormous computational cost. We hypothesize that universal statistical laws govern embedding spaces, which could be exploited to build simpler models. Before proposing new architectures, we must first \textit{measure} these laws empirically.
+
+Our approach treats the embedding space as a physical system:
+\begin{itemize}
+    \item Embeddings as \textbf{positions} in high-dimensional space
+    \item Embedding changes as \textbf{velocities}
+    \item Text generation as a \textbf{trajectory} through this space
+\end{itemize}
+
+%=============================================================================
+\section{Background: LLM Architecture}
+%=============================================================================
+
+\subsection{Tokenization and Embedding}
+
+Text is converted to tokens and embedded:
+\begin{align}
+    \text{``Hello world''} \xrightarrow{\text{tokenize}} [t_1, t_2] \xrightarrow{\text{embed}} [\vb{x}_1, \vb{x}_2]
+\end{align}
+where $\vb{x}_i \in \mathbb{R}^d$ with $d \sim 768$ to $12288$.
+
+\subsection{Transformer Processing}
+
+Each layer applies self-attention and feed-forward operations:
+\begin{align}
+    \text{Attention}(Q, K, V) &= \text{softmax}\left(\frac{QK^\top}{\sqrt{d_k}}\right) V \\
+    Q &= XW^Q, \quad K = XW^K, \quad V = XW^V
+\end{align}
+
+\subsection{Autoregressive Generation}
+
+Tokens are generated sequentially:
+\begin{align}
+    P(x_{t+1} | x_1, \ldots, x_t) = \text{softmax}(\vb{h}_t \cdot W_{\text{vocab}})
+\end{align}
+
+\subsection{KV-Cache}
+
+Due to causal masking, past key-value pairs are cached:
+\begin{align}
+    \text{Token } t \text{ attends only to } \{1, 2, \ldots, t\}
+\end{align}
+This enables efficient generation without recomputation.
+
+%=============================================================================
+\section{Variable Definitions}
+%=============================================================================
+
+\subsection{Position Variable}
+
+Let $\vb{x}_t \in \mathbb{R}^d$ denote the embedding of the token at position $t$:
+\begin{align}
+    \vb{x}_t = \text{Embed}(\text{token}_t)
+\end{align}
+
+For contextual models (BERT, GPT hidden states):
+\begin{align}
+    \vb{x}_t = f(\text{token}_1, \ldots, \text{token}_t; \theta)
+\end{align}
+
+\subsection{Velocity Variable}
+
+Define the discrete velocity as the embedding change:
+\begin{align}
+    \vb{v}_t = \vb{x}_{t+1} - \vb{x}_t
+\end{align}
+
+\subsection{Acceleration Variable}
+
+Define discrete acceleration:
+\begin{align}
+    \vb{a}_t = \vb{v}_{t+1} - \vb{v}_t = \vb{x}_{t+2} - 2\vb{x}_{t+1} + \vb{x}_t
+\end{align}
+
+\subsection{Magnitude Variables}
+
+\begin{align}
+    r_t &= \|\vb{x}_t\| = \sqrt{\sum_{i=1}^{d} x_{t,i}^2} \\
+    s_t &= \|\vb{v}_t\| = \sqrt{\sum_{i=1}^{d} v_{t,i}^2}
+\end{align}
+
+%=============================================================================
+\section{Measurements: Marginal Distributions}
+%=============================================================================
+
+\subsection{Embedding Magnitude Distribution}
+
+\begin{align}
+    P(r) = P(\|\vb{x}\|)
+\end{align}
+
+\textbf{Questions:}
+\begin{itemize}
+    \item Is there a characteristic scale $r^*$?
+    \item What is the functional form (Gaussian, log-normal, power-law)?
+\end{itemize}
+
+\subsection{Velocity Magnitude Distribution}
+
+\begin{align}
+    P(s) = P(\|\vb{v}\|)
+\end{align}
+
+\textbf{Questions:}
+\begin{itemize}
+    \item Are most transitions small ($s \ll r$)?
+    \item Heavy tails indicating occasional large jumps?
+\end{itemize}
+
+\subsection{Component-wise Distributions}
+
+For individual components $i \in \{1, \ldots, d\}$:
+\begin{align}
+    P(x_i) &\quad \text{(position component)} \\
+    P(v_i) &\quad \text{(velocity component)}
+\end{align}
+
+\textbf{Questions:}
+\begin{itemize}
+    \item Gaussian or heavy-tailed?
+    \item Symmetric around zero?
+    \item Same distribution for all components?
+\end{itemize}
+
+%=============================================================================
+\section{Measurements: Correlation Functions}
+%=============================================================================
+
+\subsection{Position Autocorrelation}
+
+\begin{align}
+    C_{xx}(\Delta t) = \frac{\langle \vb{x}_t \cdot \vb{x}_{t+\Delta t} \rangle}{\langle \|\vb{x}\|^2 \rangle}
+\end{align}
+
+where $\langle \cdot \rangle$ denotes averaging over all positions $t$ and all texts in corpus.
+
+\subsection{Velocity Autocorrelation}
+
+\begin{align}
+    C_{vv}(\Delta t) = \frac{\langle \vb{v}_t \cdot \vb{v}_{t+\Delta t} \rangle}{\langle \|\vb{v}\|^2 \rangle}
+\end{align}
+
+\textbf{Key question:} What is the decay form?
+\begin{align}
+    C(\Delta t) \sim \begin{cases}
+        e^{-\Delta t / \tau} & \text{(exponential)} \\
+        (\Delta t)^{-\alpha} & \text{(power law)}
+    \end{cases}
+\end{align}
+
+\subsection{Cross-Correlation}
+
+\begin{align}
+    C_{xv}(\Delta t) = \langle \vb{x}_t \cdot \vb{v}_{t+\Delta t} \rangle
+\end{align}
+
+Does current position predict future velocity?
+
+%=============================================================================
+\section{Measurements: Covariance Structure}
+%=============================================================================
+
+\subsection{Position Covariance Matrix}
+
+\begin{align}
+    \Sigma^{(x)}_{ij} = \text{Cov}(x_i, x_j) = \langle x_i x_j \rangle - \langle x_i \rangle \langle x_j \rangle
+\end{align}
+
+\subsection{Eigenvalue Spectrum}
+
+Decompose:
+\begin{align}
+    \Sigma^{(x)} = U \Lambda U^\top, \quad \Lambda = \text{diag}(\lambda_1, \lambda_2, \ldots, \lambda_d)
+\end{align}
+with $\lambda_1 \geq \lambda_2 \geq \cdots \geq \lambda_d$.
+
+\subsection{Effective Dimensionality}
+
+Define effective dimension as:
+\begin{align}
+    d_{\text{eff}}(\alpha) = \min \left\{ k : \frac{\sum_{i=1}^{k} \lambda_i}{\sum_{i=1}^{d} \lambda_i} \geq \alpha \right\}
+\end{align}
+
+Typically measure $d_{\text{eff}}(0.9)$ (dimensions for 90\% variance).
+
+\subsection{Participation Ratio}
+
+Alternative measure:
+\begin{align}
+    d_{\text{PR}} = \frac{\left(\sum_i \lambda_i\right)^2}{\sum_i \lambda_i^2}
+\end{align}
+
+%=============================================================================
+\section{Measurements: Dynamics}
+%=============================================================================
+
+\subsection{Linear Dynamics Model}
+
+Test if velocity is linearly predictable from position:
+\begin{align}
+    \vb{v}_t \approx A \vb{x}_t + \vb{b} + \boldsymbol{\epsilon}_t
+\end{align}
+
+Fit via least squares:
+\begin{align}
+    A^*, \vb{b}^* = \arg\min_{A, \vb{b}} \sum_t \|\vb{v}_t - A\vb{x}_t - \vb{b}\|^2
+\end{align}
+
+Measure quality via $R^2$:
+\begin{align}
+    R^2 = 1 - \frac{\sum_t \|\vb{v}_t - A^*\vb{x}_t - \vb{b}^*\|^2}{\sum_t \|\vb{v}_t - \bar{\vb{v}}\|^2}
+\end{align}
+
+\subsection{Eigenvalue Analysis of Dynamics}
+
+Analyze eigenvalues of $A$:
+\begin{align}
+    A \vb{u}_i = \mu_i \vb{u}_i, \quad \mu_i \in \mathbb{C}
+\end{align}
+
+\textbf{Questions:}
+\begin{itemize}
+    \item $|\mu_i| < 1$: Stable/contracting
+    \item $|\mu_i| > 1$: Unstable/expanding
+    \item $\text{Im}(\mu_i) \neq 0$: Oscillatory dynamics
+\end{itemize}
+
+\subsection{Memory Order / Markov Analysis}
+
+Test predictability with history:
+\begin{align}
+    \vb{v}_t \approx f(\vb{x}_t, \vb{x}_{t-1}, \ldots, \vb{x}_{t-k+1})
+\end{align}
+
+For linear model:
+\begin{align}
+    \vb{v}_t \approx \sum_{j=0}^{k-1} A_j \vb{x}_{t-j} + \vb{b}
+\end{align}
+
+Measure $R^2(k)$ as function of history length $k$. 
+
+\textbf{Key question:} At what $k^*$ does $R^2$ saturate?
+
+%=============================================================================
+\section{Measurements: Context Effects}
+%=============================================================================
+
+For contextual embedding models, embeddings change when context changes.
+
+\subsection{Embedding Shift}
+
+Let $\vb{x}_t^{(T)}$ denote embedding of token $t$ when total sequence length is $T$.
+
+When we append tokens (increasing $T$ to $T'$):
+\begin{align}
+    \Delta \vb{x}_t = \vb{x}_t^{(T')} - \vb{x}_t^{(T)}
+\end{align}
+
+\subsection{Shift vs. Distance}
+
+Define distance from appended tokens:
+\begin{align}
+    \delta_t = T - t
+\end{align}
+
+Measure:
+\begin{align}
+    \langle \|\Delta \vb{x}\| \rangle_{\delta} = \text{average shift for tokens at distance } \delta
+\end{align}
+
+\textbf{Hypothesized form:}
+\begin{align}
+    \langle \|\Delta \vb{x}\| \rangle_{\delta} \sim e^{-\delta / \xi}
+\end{align}
+where $\xi$ is a characteristic ``influence length.''
+
+%=============================================================================
+\section{Universality Tests}
+%=============================================================================
+
+\subsection{Across Models}
+
+Compare statistics across different embedding models:
+\begin{itemize}
+    \item BERT, RoBERTa, GPT-2, LLaMA, etc.
+    \item Different model sizes (base, large, XL)
+\end{itemize}
+
+\subsection{Across Corpora}
+
+Compare statistics across text types:
+\begin{itemize}
+    \item Wikipedia, news, fiction, code, conversations
+\end{itemize}
+
+\subsection{Scaling Laws}
+
+How do statistics scale with model dimension $d$?
+\begin{align}
+    d_{\text{eff}} &\sim d^\beta \\
+    \tau &\sim d^\gamma \\
+    R^2_{\text{linear}} &\sim ?
+\end{align}
+
+%=============================================================================
+\section{Summary: Measurement Protocol}
+%=============================================================================
+
+\begin{table}[h]
+\centering
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Category} & \textbf{Quantity} & \textbf{Symbol} \\
+\midrule
+\multirow{4}{*}{Marginal Distributions} 
+    & Embedding magnitude & $P(r) = P(\|\vb{x}\|)$ \\
+    & Velocity magnitude & $P(s) = P(\|\vb{v}\|)$ \\
+    & Position component & $P(x_i)$ \\
+    & Velocity component & $P(v_i)$ \\
+\midrule
+\multirow{3}{*}{Correlations}
+    & Position autocorrelation & $C_{xx}(\Delta t)$ \\
+    & Velocity autocorrelation & $C_{vv}(\Delta t)$ \\
+    & Cross-correlation & $C_{xv}(\Delta t)$ \\
+\midrule
+\multirow{2}{*}{Covariance}
+    & Eigenvalue spectrum & $\{\lambda_i\}$ \\
+    & Effective dimension & $d_{\text{eff}}$ \\
+\midrule
+\multirow{3}{*}{Dynamics}
+    & Linear fit quality & $R^2$ for $\vb{v} = A\vb{x} + \vb{b}$ \\
+    & Dynamics eigenvalues & $\{\mu_i\}$ of $A$ \\
+    & Memory order & $k^*$ where $R^2(k)$ saturates \\
+\midrule
+\multirow{2}{*}{Context Effects}
+    & Embedding shift & $\|\Delta \vb{x}\|$ \\
+    & Influence length & $\xi$ \\
+\bottomrule
+\end{tabular}
+\caption{Summary of quantities to measure}
+\label{tab:measurements}
+\end{table}
+
+%=============================================================================
+\section{Hypotheses}
+%=============================================================================
+
+\begin{enumerate}
+    \item \textbf{Characteristic scales exist:} $P(\|\vb{x}\|)$ and $P(\|\vb{v}\|)$ are peaked, not scale-free.
+    
+    \item \textbf{Low effective dimensionality:} $d_{\text{eff}} \ll d$, possibly $d_{\text{eff}} \sim \mathcal{O}(100)$.
+    
+    \item \textbf{Exponential correlation decay:} 
+    \begin{align}
+        C_{xx}(\Delta t) \sim e^{-\Delta t / \tau_x}, \quad C_{vv}(\Delta t) \sim e^{-\Delta t / \tau_v}
+    \end{align}
+    
+    \item \textbf{Near-linear dynamics:} $R^2 > 0.5$ for linear model $\vb{v} = A\vb{x} + \vb{b}$.
+    
+    \item \textbf{Short memory:} $R^2(k)$ saturates for $k \lesssim 10$.
+    
+    \item \textbf{Local context effects:} Embedding shift decays exponentially with distance.
+    
+    \item \textbf{Universality:} Statistics are similar across models and corpora (after normalization).
+\end{enumerate}
+
+%=============================================================================
+\section{Future Directions}
+%=============================================================================
+
+If universal laws are discovered, potential applications include:
+
+\begin{itemize}
+    \item \textbf{Simplified dynamics models:} If $\vb{v} \approx A\vb{x} + \vb{b}$, use linear/low-rank dynamics.
+    
+    \item \textbf{Dimensionality reduction:} Project to $d_{\text{eff}}$ dimensions.
+    
+    \item \textbf{Retrieval-based generation:} Use discovered structure for efficient nearest-neighbor methods.
+    
+    \item \textbf{Hybrid models:} Simple dynamics + sparse corrections.
+\end{itemize}
+
+%=============================================================================
+\section*{Appendix: Notation Summary}
+%=============================================================================
+
+\begin{table}[h]
+\centering
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Symbol} & \textbf{Meaning} \\
+\midrule
+$t$ & Token position (discrete time) \\
+$d$ & Embedding dimension \\
+$\vb{x}_t \in \mathbb{R}^d$ & Embedding at position $t$ \\
+$\vb{v}_t = \vb{x}_{t+1} - \vb{x}_t$ & Velocity (embedding change) \\
+$\vb{a}_t = \vb{v}_{t+1} - \vb{v}_t$ & Acceleration \\
+$r_t = \|\vb{x}_t\|$ & Embedding magnitude \\
+$s_t = \|\vb{v}_t\|$ & Velocity magnitude \\
+$C_{xx}(\Delta t)$ & Position autocorrelation \\
+$C_{vv}(\Delta t)$ & Velocity autocorrelation \\
+$\Sigma^{(x)}$ & Position covariance matrix \\
+$\lambda_i$ & Eigenvalues of covariance \\
+$d_{\text{eff}}$ & Effective dimensionality \\
+$A$ & Linear dynamics matrix \\
+$\mu_i$ & Eigenvalues of dynamics matrix \\
+$\tau$ & Correlation decay time \\
+$\xi$ & Context influence length \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}
