@@ -155,6 +155,14 @@ class VelocityStabilityChecker:
         if result['x_magnitudes'].size > 0:
             x_diff_norms = np.linalg.norm(x_diff, axis=1)
             result['x_relative_diff'] = x_diff_norms / (result['x_magnitudes'] + 1e-8)
+
+            x_cos_sims = []
+            for i in range(len(x_before_compare)):
+                x1 = x_before_compare[i]
+                x2 = x_after_compare[i]
+                x_cos_sim = np.dot(x1, x2) / (np.linalg.norm(x1) * np.linalg.norm(x2) + 1e-8)
+                x_cos_sims.append(x_cos_sim)
+            result['x_cosine_similarity'] = np.array(x_cos_sims)
         
         if result['v_magnitudes'].size > 0 and v_diff.size > 0:
             v_diff_norms = np.linalg.norm(v_diff, axis=1)
@@ -190,6 +198,13 @@ class VelocityStabilityChecker:
         print(f"{'─'*70}")
         print(f"  Max |Δx|:  {result['x_max_diff']:.6f}")
         print(f"  Mean |Δx|: {result['x_mean_diff']:.6f}")
+
+        if 'x_cosine_similarity' in result:
+            print(f"  Position Direction (cosine similarity):")
+            for i, cos_sim in enumerate(result['x_cosine_similarity']):
+                token = result['tokens_before'][i]
+                status = "✓" if cos_sim > 0.999 else "⚠" if cos_sim > 0.99 else "✗"
+                print(f"    {i}: '{token}' -> cos={cos_sim:.4f} {status}")
         
         if 'x_relative_diff' in result:
             print(f"  Relative |Δx|/|x|:")

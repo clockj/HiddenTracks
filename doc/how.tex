@@ -392,6 +392,163 @@ How do statistics scale with model dimension $d$?
 \end{enumerate}
 
 %=============================================================================
+\section{Tighter Phase-1: Local Hidden-State Pilot}
+%=============================================================================
+
+The first empirical phase should be narrower than the full universality program. Instead of mixing API embeddings, token embeddings, and contextual states, we define the phase-1 state variable using the local model already installed in \texttt{5.py} and \texttt{5\_check.py}. In those scripts, the model is loaded locally with Hugging Face, and the working representation is the final hidden state returned by
+\begin{align}
+    \vb{x}_t = \text{hidden\_states}^{(L)}_t
+\end{align}
+for token position $t$ at the last layer $L$.
+
+\subsection{Phase-1 Data and Observable}
+
+Use \textit{The Wealth of Nations} as a single-corpus pilot dataset. The immediate goal is not to claim universality, but to determine whether stable geometric and dynamical regularities appear within one long structured text.
+
+The local scripts already support the core observables:
+\begin{itemize}
+    \item \texttt{5.py}: batched extraction of contextual hidden states and velocity samples
+    \item \texttt{5\_check.py}: direct comparison of $\vb{x}_t$ and $\vb{v}_t$ before and after appending new tokens
+\end{itemize}
+
+Thus, phase-1 should interpret ``embedding'' operationally as \textit{local contextual hidden state}, not as a static lookup vector and not as a remote API sentence embedding.
+
+\subsection{Phase-1 Questions}
+
+The initial questions should be:
+\begin{enumerate}
+    \item Are the distributions of $\|\vb{x}_t\|$ and $\|\vb{v}_t\|$ stable across chapters and sections of the same book?
+    \item Does $C_{xx}(\Delta t)$ or $C_{vv}(\Delta t)$ show a reproducible decay form within the text?
+    \item Is there evidence that the trajectory lies in a low-dimensional subspace, measured by PCA spectrum and participation ratio?
+    \item Are velocities approximately stable when the context is extended, as checked directly by \texttt{5\_check.py}?
+    \item Does a low-dimensional linear predictor outperform simple null baselines on held-out text blocks?
+\end{enumerate}
+
+\subsection{Recommended Protocol}
+
+For this phase, the protocol should be:
+\begin{itemize}
+    \item Split the book into contiguous blocks such as chapters or fixed-length token segments.
+    \item Extract final-layer hidden states with the local model in \texttt{5.py}.
+    \item Compute $\vb{v}_t = \vb{x}_{t+1} - \vb{x}_t$ only within each contiguous block.
+    \item Measure norm distributions, cosine-based lag correlations, covariance spectra, and participation ratio.
+    \item Fit predictive models only after dimensionality reduction or regularization.
+    \item Compare against shuffled-token, shuffled-velocity, and chapter-held-out controls.
+\end{itemize}
+
+\subsection{Claims Deferred to Later Phases}
+
+The following claims should be deferred until later multi-model, multi-corpus experiments:
+\begin{itemize}
+    \item universality across architectures
+    \item scaling laws in model dimension $d$
+    \item strong claims about context influence length $\xi$ for all model classes
+    \item strong claims that full generation can be replaced by a simple linear dynamics model
+\end{itemize}
+
+Phase-1 therefore serves as a falsifiable pilot: if even one long text does not exhibit stable low-dimensional structure or reproducible local dynamics under the local hidden-state definition, then stronger universality claims should be weakened before expanding the project.
+
+%=============================================================================
+\section{Phase-1 Implementation and Pilot Results}
+%=============================================================================
+
+We have now implemented and run the phase-1 pipeline on \textit{The Wealth of Nations} using the local model \texttt{nvidia/llama-nemotron-embed-vl-1b-v2}. The analysis code is in \texttt{6\_phase1\_analysis.py}, which reuses the local hidden-state extraction and context-stability utilities from \texttt{5.py} and \texttt{5\_check.py}.
+
+The current pilot run used the first six chapters of Book I. The text was split into contiguous segments, hidden states were extracted for each token, and the following quantities were measured:
+\begin{itemize}
+    \item norm distributions for $\vb{x}_t$ and $\vb{v}_t$
+    \item lagged cosine correlations for positions and velocities
+    \item covariance spectrum, effective dimension, and participation ratio
+    \item chapter-held-out low-dimensional ridge prediction for $\vb{v}_t$
+    \item context-extension stability checks for multiple sentence lengths
+    \item direct recurrence baselines for the rule $\vb{x}_{t+1} = \vb{x}_t + \vb{v}_t$ with $\vb{v}_t = \vb{x}_t - \vb{x}_{t-1}$
+\end{itemize}
+
+\subsection{Run Configuration}
+
+The current saved run produced:
+\begin{itemize}
+    \item 6 chapters
+    \item 81 contiguous text segments
+    \item 20{,}674 token hidden states
+    \item 20{,}593 velocity samples
+\end{itemize}
+
+The main aggregated statistics were:
+\begin{align}
+    \mathbb{E}[\|\vb{x}\|] &\approx 101.17, & \mathrm{Std}(\|\vb{x}\|) &\approx 2.88 \\
+    \mathbb{E}[\|\vb{v}\|] &\approx 90.10,  & \mathrm{Std}(\|\vb{v}\|) &\approx 17.71
+\end{align}
+
+For the covariance structure, the measured values were:
+\begin{align}
+    d_{\mathrm{eff}}(0.9) &\approx 670 \\
+    d_{\mathrm{PR}} &\approx 132.3
+\end{align}
+
+These numbers indicate nontrivial structure, but not an extremely small manifold inside the ambient 2048-dimensional hidden-state space.
+
+\subsection{Observed Results}
+
+The main observations from the current run are:
+\begin{enumerate}
+    \item \textbf{Stable within-book geometry.} The hidden-state norm is very stable across the six chapters. Chapter-wise means lie in a narrow band around $101$, while velocity norms vary somewhat more but remain in the same overall range.
+
+    \item \textbf{Clear positional correlation beyond shuffled order.} The position-lag cosine starts near $0.588$ at lag 1 and decays gradually to about $0.482$ by lag 12, while the shuffled-token baseline stays near $0.442$. Thus the sequence carries real positional structure beyond the anisotropic background geometry.
+
+    \item \textbf{Velocity autocorrelation is weak beyond one step.} The velocity-lag cosine is strongly negative at lag 1, around $-0.438$, and then quickly collapses toward zero. This suggests that raw velocity autocorrelation is not the strongest route to a simple dynamical law.
+
+    \item \textbf{Weak but reproducible predictive signal.} A chapter-held-out ridge predictor in a 32-dimensional PCA subspace achieved held-out $R^2$ values between about $0.072$ and $0.099$, consistently better than shuffled-velocity and mean baselines. The signal is real, but modest.
+
+    \item \textbf{Directional stability under context extension.} Stability checks with prefix lengths of 12, 24, 48, and 96 words show high directional similarity for both $\vb{x}$ and $\vb{v}$. Aggregated over all sampled cases, the mean cosine similarity is about $0.979$ for $\vb{x}$ and about $0.983$ for $\vb{v}$. Moreover, the directional stability improves systematically with prefix length, reaching about $0.998$ for both variables at length 96.
+
+    \item \textbf{The constant-velocity recurrence fails.} The direct rule
+    \begin{align}
+        \vb{x}_{t+1} \approx 2\vb{x}_t - \vb{x}_{t-1}
+    \end{align}
+    performs poorly. Its mean cosine similarity with the true $\vb{x}_{t+1}$ is only about $0.397$, and its $R^2$ is strongly negative. By contrast, the naive persistence baseline $\vb{x}_{t+1} \approx \vb{x}_t$ performs noticeably better, with cosine similarity about $0.588$ and a small positive $R^2$. Therefore, the current evidence does \emph{not} support a simple constant-velocity law in hidden-state space.
+\end{enumerate}
+
+\subsection{Comments and Current Interpretation}
+
+At this point, the strongest supported statement is the following:
+
+\begin{quote}
+The local hidden-state geometry is stable within a long structured text, and there exists a weak but repeatable short-range predictive signal. However, the token-to-token motion is not well described by a naive constant-velocity recurrence.
+\end{quote}
+
+This is weaker than a ``universal law,'' but it is already stronger than a purely qualitative intuition. The results suggest that the geometry is more stable than the dynamics, and that the next useful models should likely be low-rank, regularized, or locally conditioned rather than literal second-order extrapolation.
+
+One important caveat remains: the multi-length stability probe currently samples multiple prefix lengths, but the saved cases come from Chapter I only. Therefore the stability result is clearly \emph{multi-length}, but not yet a robust \emph{multi-chapter} stability test.
+
+\subsection{Figures}
+
+Figure~\ref{fig:phase1_global} summarizes the global norm and lag-correlation measurements. Figure~\ref{fig:phase1_chapters} compares chapter-level statistics. Figure~\ref{fig:phase1_predictive} summarizes predictive and recurrence baselines.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.49\textwidth]{../Results/wealth_phase1/norm_histograms.png}
+\includegraphics[width=0.49\textwidth]{../Results/wealth_phase1/lag_correlations.png}
+\caption{Global phase-1 measurements. Left: hidden-state and velocity norm distributions. Right: lagged cosine correlations for positions and velocities, together with shuffled-order controls.}
+\label{fig:phase1_global}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{../Results/wealth_phase1/chapters/chapter_comparison.png}
+\caption{Chapter-wise comparison across the first six chapters. The hidden-state norm distributions are highly similar across chapters, while the lag-correlation curves share a common shape with modest chapter-dependent drift.}
+\label{fig:phase1_chapters}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.49\textwidth]{../Results/wealth_phase1/holdout_r2.png}
+\includegraphics[width=0.49\textwidth]{../Results/wealth_phase1/recurrence_baselines.png}
+\caption{Predictive baselines. Left: chapter-held-out ridge prediction shows weak but consistent predictive signal above null baselines. Right: direct recurrence tests show that the constant-velocity rule performs poorly and is worse than simple persistence.}
+\label{fig:phase1_predictive}
+\end{figure}
+
+%=============================================================================
 \section{Future Directions}
 %=============================================================================
 

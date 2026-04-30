@@ -5,3 +5,4 @@
 !/doc/*.pdf
 !/doc/Fig/
 /Results/
+**/__pycache__/
