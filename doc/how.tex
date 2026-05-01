@@ -452,7 +452,7 @@ Phase-1 therefore serves as a falsifiable pilot: if even one long text does not 
 \section{Phase-1 Implementation and Pilot Results}
 %=============================================================================
 
-We have now implemented and run the phase-1 pipeline on \textit{The Wealth of Nations} using the local model \texttt{nvidia/llama-nemotron-embed-vl-1b-v2}. The analysis code is in \texttt{6\_phase1\_analysis.py}, which reuses the local hidden-state extraction and context-stability utilities from \texttt{5.py} and \texttt{5\_check.py}.
+We have now implemented and run the phase-1 pipeline on \textit{The Wealth of Nations} using the local model \texttt{nvidia/llama-nemotron-embed-vl-1b-v2}. The analysis code is in \texttt{6\_phase1\_analysis.py}. It reuses the local hidden-state extraction and context-stability utilities from \texttt{5.py} and \texttt{5\_check.py}.
 
 The current pilot run used the first six chapters of Book I. The text was split into contiguous segments, hidden states were extracted for each token, and the following quantities were measured:
 \begin{itemize}
@@ -463,6 +463,76 @@ The current pilot run used the first six chapters of Book I. The text was split 
     \item context-extension stability checks for multiple sentence lengths
     \item direct recurrence baselines for the rule $\vb{x}_{t+1} = \vb{x}_t + \vb{v}_t$ with $\vb{v}_t = \vb{x}_t - \vb{x}_{t-1}$
 \end{itemize}
+
+\subsection{Metric Definitions}
+
+The saved phase-1 results are organized around the following concrete metrics.
+
+For token states $\vb{x}_t \in \mathbb{R}^d$ and local velocities
+\begin{align}
+    \vb{v}_t = \vb{x}_{t+1} - \vb{x}_t,
+\end{align}
+we measure the norm statistics
+\begin{align}
+    r_t &= \|\vb{x}_t\|_2, \\
+    s_t &= \|\vb{v}_t\|_2,
+\end{align}
+and summarize them with their empirical means and standard deviations.
+
+For lag $\Delta \geq 1$, the position and velocity cosine observables are
+\begin{align}
+    c_x(t,\Delta) &= \frac{\vb{x}_t \cdot \vb{x}_{t+\Delta}}{\|\vb{x}_t\|_2 \, \|\vb{x}_{t+\Delta}\|_2}, \\
+    c_v(t,\Delta) &= \frac{\vb{v}_t \cdot \vb{v}_{t+\Delta}}{\|\vb{v}_t\|_2 \, \|\vb{v}_{t+\Delta}\|_2},
+\end{align}
+with lag curves defined by the empirical averages
+\begin{align}
+    C_x(\Delta) &= \mathbb{E}_t[c_x(t,\Delta)], &
+    C_v(\Delta) &= \mathbb{E}_t[c_v(t,\Delta)].
+\end{align}
+
+For the hidden-state covariance we use
+\begin{align}
+    \Sigma_x = \mathbb{E}\!\left[(\vb{x}-\bar{\vb{x}})(\vb{x}-\bar{\vb{x}})^\top\right],
+\end{align}
+with eigenvalues $\lambda_1 \geq \lambda_2 \geq \cdots \geq 0$. Two summary dimensions are reported:
+\begin{align}
+    d_{\mathrm{eff}}(0.9) &= \min\!\left\{k: \frac{\sum_{i=1}^{k} \lambda_i}{\sum_{j} \lambda_j} \geq 0.9\right\}, \\
+    d_{\mathrm{PR}} &= \frac{\left(\sum_i \lambda_i\right)^2}{\sum_i \lambda_i^2}.
+\end{align}
+
+The low-dimensional predictive baseline first projects to a PCA feature vector $\vb{z}_t$ and then fits ridge regression
+\begin{align}
+    \widehat{\vb{v}}_t = W \vb{z}_t + \vb{b},
+\end{align}
+which is evaluated by held-out coefficient of determination
+\begin{align}
+    R^2 = 1 - \frac{\sum_t \|\vb{v}_t - \widehat{\vb{v}}_t\|_2^2}{\sum_t \|\vb{v}_t - \bar{\vb{v}}\|_2^2}.
+\end{align}
+
+The context-extension probe compares the same target token under two prefix lengths. If $\vb{x}^{(a)}$, $\vb{x}^{(b)}$ and $\vb{v}^{(a)}$, $\vb{v}^{(b)}$ are the resulting states and velocities, we record
+\begin{align}
+    S_x &= \frac{\vb{x}^{(a)} \cdot \vb{x}^{(b)}}{\|\vb{x}^{(a)}\|_2 \, \|\vb{x}^{(b)}\|_2}, &
+    S_v &= \frac{\vb{v}^{(a)} \cdot \vb{v}^{(b)}}{\|\vb{v}^{(a)}\|_2 \, \|\vb{v}^{(b)}\|_2}, \\
+    D_x &= \|\vb{x}^{(a)} - \vb{x}^{(b)}\|_1 / d, &
+    D_v &= \|\vb{v}^{(a)} - \vb{v}^{(b)}\|_1 / d.
+\end{align}
+
+The recurrence tests compare simple dynamical rules against the true next state. In particular, the constant-velocity extrapolation is
+\begin{align}
+    \widehat{\vb{x}}_{t+1}^{\mathrm{cv}} = \vb{x}_t + \vb{v}_{t-1} = 2\vb{x}_t - \vb{x}_{t-1},
+\end{align}
+and is compared against persistence $\widehat{\vb{x}}_{t+1}^{\mathrm{pers}} = \vb{x}_t$ using cosine similarity and $R^2$.
+
+Finally, for each lag we also study the full distribution of $c_x(t,\Delta)$. If
+\begin{align}
+    \mu_{\Delta} &= \mathbb{E}_t[c_x(t,\Delta)], &
+    \sigma_{\Delta} &= \mathrm{Std}_t[c_x(t,\Delta)],
+\end{align}
+then the standardized lag-cosine variable is
+\begin{align}
+    z_{t,\Delta} = \frac{c_x(t,\Delta) - \mu_{\Delta}}{\sigma_{\Delta}}.
+\end{align}
+The new chapter-comparison plots therefore separate two questions: how the width $\sigma_{\Delta}$ changes with lag and chapter, and how closely the standardized density of $z_{t,\Delta}$ collapses across chapters.
 
 \subsection{Run Configuration}
 
@@ -507,6 +577,10 @@ The main observations from the current run are:
         \vb{x}_{t+1} \approx 2\vb{x}_t - \vb{x}_{t-1}
     \end{align}
     performs poorly. Its mean cosine similarity with the true $\vb{x}_{t+1}$ is only about $0.397$, and its $R^2$ is strongly negative. By contrast, the naive persistence baseline $\vb{x}_{t+1} \approx \vb{x}_t$ performs noticeably better, with cosine similarity about $0.588$ and a small positive $R^2$. Therefore, the current evidence does \emph{not} support a simple constant-velocity law in hidden-state space.
+
+    \item \textbf{Cross-chapter variation is stronger in width than in standardized shape.} The new chapter-wise standard-deviation curves for $c_x(t,\Delta)$ show a common lag dependence with chapter-specific scale differences: some chapters are consistently broader and others consistently narrower, but the trend with lag is similar across all six chapters.
+
+    \item \textbf{Standardized lag-cosine PDFs collapse closely across chapters.} After recentering and rescaling each lag distribution by its own $(\mu_{\Delta},\sigma_{\Delta})$, the chapter-wise PDFs align closely for the same lag. The standardized densities are near-Gaussian in the center but remain visibly non-Gaussian in the shoulders and tails. Thus the strongest new invariance is not in the raw cosine values themselves, but in the standardized distributional shape.
 \end{enumerate}
 
 \subsection{Comments and Current Interpretation}
@@ -514,16 +588,16 @@ The main observations from the current run are:
 At this point, the strongest supported statement is the following:
 
 \begin{quote}
-The local hidden-state geometry is stable within a long structured text, and there exists a weak but repeatable short-range predictive signal. However, the token-to-token motion is not well described by a naive constant-velocity recurrence.
+The local hidden-state geometry is stable within a long structured text, and there exists a weak but repeatable short-range predictive signal. However, the token-to-token motion is not well described by a naive constant-velocity recurrence. The strongest chapter-level regularity appears after standardization: chapter dependence is expressed more through the width function $\sigma_{\Delta}$ than through the standardized PDF shape itself.
 \end{quote}
 
-This is weaker than a ``universal law,'' but it is already stronger than a purely qualitative intuition. The results suggest that the geometry is more stable than the dynamics, and that the next useful models should likely be low-rank, regularized, or locally conditioned rather than literal second-order extrapolation.
+This is weaker than a ``universal law,'' but it is already stronger than a purely qualitative intuition. The results suggest that the geometry is more stable than the dynamics, and that the next useful models should likely be low-rank, regularized, or locally conditioned rather than literal second-order extrapolation. They also suggest a two-level description of the lag statistics: a chapter-dependent scale parameter $\sigma_{\Delta}$ together with a nearly chapter-invariant standardized profile.
 
 One important caveat remains: the multi-length stability probe currently samples multiple prefix lengths, but the saved cases come from Chapter I only. Therefore the stability result is clearly \emph{multi-length}, but not yet a robust \emph{multi-chapter} stability test.
 
 \subsection{Figures}
 
-Figure~\ref{fig:phase1_global} summarizes the global norm and lag-correlation measurements. Figure~\ref{fig:phase1_chapters} compares chapter-level statistics. Figure~\ref{fig:phase1_predictive} summarizes predictive and recurrence baselines.
+Figure~\ref{fig:phase1_global} summarizes the global norm and lag-correlation measurements. Figure~\ref{fig:phase1_chapters} compares raw chapter-level norms and lag curves. Figure~\ref{fig:phase1_chapter_shape} shows the new cross-chapter width and standardized-PDF comparisons. Figure~\ref{fig:phase1_predictive} summarizes predictive and recurrence baselines.
 
 \begin{figure}[H]
 \centering
@@ -538,6 +612,14 @@ Figure~\ref{fig:phase1_global} summarizes the global norm and lag-correlation me
 \includegraphics[width=\textwidth]{../Results/wealth_phase1/chapters/chapter_comparison.png}
 \caption{Chapter-wise comparison across the first six chapters. The hidden-state norm distributions are highly similar across chapters, while the lag-correlation curves share a common shape with modest chapter-dependent drift.}
 \label{fig:phase1_chapters}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.49\textwidth]{../Results/wealth_phase1/chapters/chapter_x_lag_cosine_std_comparison.png}
+\includegraphics[width=0.49\textwidth]{../Results/wealth_phase1/chapters/chapter_x_lag_cosine_pdf_comparison.png}
+\caption{Cross-chapter distributional comparisons for position-lag cosine. Left: the chapter-wise standard deviations $\sigma_{\Delta}$ vary in level but follow a similar lag dependence. Right: after standardization by each chapter's own $(\mu_{\Delta},\sigma_{\Delta})$, the lag-cosine PDFs collapse closely across chapters for each lag, with approximate but not exact Gaussian shape.}
+\label{fig:phase1_chapter_shape}
 \end{figure}
 
 \begin{figure}[H]

@@ -447,6 +447,7 @@ def build_per_chapter_plot_data(
         entry = grouped[chapter_index]
         chapter_blocks = entry["blocks"]
         velocity_blocks = [np.diff(block, axis=0) for block in chapter_blocks if len(block) > 1]
+        x_lag_cosine_samples = build_lag_cosine_sample_map(chapter_blocks, max_lag=max_lag)
         chapter_data.append(
             {
                 "chapter_index": entry["chapter_index"],
@@ -455,6 +456,11 @@ def build_per_chapter_plot_data(
                 "v_norms": compute_norms(velocity_blocks),
                 "x_curve": build_lag_curve(chapter_blocks, max_lag=max_lag),
                 "v_curve": build_lag_curve(velocity_blocks, max_lag=max_lag),
+                "x_lag_cosine_samples": x_lag_cosine_samples,
+                "x_lag_cosine_std": {
+                    lag: float(np.std(samples)) if len(samples) > 0 else 0.0
+                    for lag, samples in x_lag_cosine_samples.items()
+                },
             }
         )
 
@@ -664,7 +670,7 @@ def write_summary_json(output_dir: Path, summary: dict[str, Any]) -> None:
     output_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
 
-def histogram_bin_centers(values: np.ndarray, bins: int, density: bool) -> tuple[np.ndarray, np.ndarray]:
+def histogram_bin_centers(values: np.ndarray, bins: Any, density: bool) -> tuple[np.ndarray, np.ndarray]:
     if len(values) == 0:
         return np.array([], dtype=np.float64), np.array([], dtype=np.float64)
     counts, edges = np.histogram(values, bins=bins, density=density)
@@ -690,6 +696,29 @@ def plot_histogram_line(
     if color is not None:
         plot_kwargs["color"] = color
     ax.plot(centers, counts, **plot_kwargs)
+
+
+def cosine_samples_for_lag(blocks: list[np.ndarray], lag: int) -> np.ndarray:
+    samples: list[np.ndarray] = []
+
+    for block in blocks:
+        if len(block) <= lag:
+            continue
+        left = block[:-lag]
+        right = block[lag:]
+        numerators = np.sum(left * right, axis=1)
+        denominators = np.linalg.norm(left, axis=1) * np.linalg.norm(right, axis=1)
+        valid = denominators > 1e-12
+        if np.any(valid):
+            samples.append((numerators[valid] / denominators[valid]).astype(np.float32, copy=False))
+
+    if not samples:
+        return np.array([], dtype=np.float32)
+    return np.concatenate(samples)
+
+
+def build_lag_cosine_sample_map(blocks: list[np.ndarray], max_lag: int) -> dict[int, np.ndarray]:
+    return {lag: cosine_samples_for_lag(blocks, lag) for lag in range(1, max_lag + 1)}
 
 
 def plot_lag_curve_loglog(
@@ -862,6 +891,87 @@ def save_plots(
         chapter_dir = output_dir / "chapters"
         chapter_dir.mkdir(parents=True, exist_ok=True)
 
+        fig, ax = plt.subplots(figsize=(8.5, 5.0))
+        for chapter in per_chapter_plot_data:
+            lag_std_items = [(lag, std_value) for lag, std_value in chapter["x_lag_cosine_std"].items() if std_value > 0]
+            if not lag_std_items:
+                continue
+            lags = [item[0] for item in lag_std_items]
+            std_values = [item[1] for item in lag_std_items]
+            ax.plot(lags, std_values, marker="o", linewidth=1.6, label=f"Ch {chapter['chapter_index'] + 1}")
+        ax.set_title("Chapter Comparison: Std of cos(x_t, x_{t+lag})")
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.set_xlabel("Lag")
+        ax.set_ylabel("Std")
+        ax.legend(fontsize=8)
+        ax.grid(True, alpha=0.25)
+        fig.tight_layout()
+        chapter_std_comparison_path = chapter_dir / "chapter_x_lag_cosine_std_comparison.png"
+        fig.savefig(chapter_std_comparison_path, dpi=150)
+        plt.close(fig)
+        created_files.append(str(Path("chapters") / chapter_std_comparison_path.name))
+
+        max_lag_available = max(
+            (max(chapter["x_lag_cosine_samples"].keys(), default=0) for chapter in per_chapter_plot_data),
+            default=0,
+        )
+        if max_lag_available > 0:
+            ncols = min(4, max_lag_available)
+            nrows = int(np.ceil(max_lag_available / ncols))
+            fig, axes = plt.subplots(nrows, ncols, figsize=(4.3 * ncols, 3.2 * nrows), squeeze=False)
+            standardized_bins = np.linspace(-6.0, 6.0, 73)
+            gaussian_x = np.linspace(-6.0, 6.0, 400)
+            gaussian_pdf = np.exp(-0.5 * gaussian_x ** 2) / np.sqrt(2.0 * np.pi)
+            for lag in range(1, max_lag_available + 1):
+                row = (lag - 1) // ncols
+                col = (lag - 1) % ncols
+                ax = axes[row][col]
+                has_curve = False
+                for chapter in per_chapter_plot_data:
+                    samples = chapter["x_lag_cosine_samples"].get(lag, np.array([], dtype=np.float32))
+                    if len(samples) == 0:
+                        continue
+                    sample_mean = float(np.mean(samples))
+                    sample_std = float(np.std(samples))
+                    if sample_std <= 1e-12:
+                        continue
+                    standardized_samples = (samples - sample_mean) / sample_std
+                    centers, counts = histogram_bin_centers(standardized_samples, bins=standardized_bins, density=True)
+                    valid = counts > 0
+                    if not np.any(valid):
+                        continue
+                    ax.plot(
+                        centers[valid],
+                        counts[valid],
+                        linewidth=1.2,
+                        label=f"Ch {chapter['chapter_index'] + 1}",
+                    )
+                    has_curve = True
+                ax.plot(gaussian_x, gaussian_pdf, color="black", linestyle="--", linewidth=1.2, label="N(0,1)")
+                ax.set_title(f"lag {lag}")
+                ax.set_xlim(-4, 4)
+                ax.set_ylim(1e-4, 1.0)
+                ax.set_yscale("log")
+                ax.grid(True, alpha=0.2)
+                if row == nrows - 1:
+                    ax.set_xlabel(r"$(x-\mu)/\sigma$")
+                if col == 0:
+                    ax.set_ylabel("Density")
+                if has_curve:
+                    ax.legend(fontsize=7)
+            total_axes = nrows * ncols
+            for empty_index in range(max_lag_available + 1, total_axes + 1):
+                row = (empty_index - 1) // ncols
+                col = (empty_index - 1) % ncols
+                fig.delaxes(axes[row][col])
+            fig.suptitle("Chapter Comparison: PDF of standardized cos(x_t, x_{t+lag})", fontsize=12)
+            fig.tight_layout(rect=(0, 0, 1, 0.97))
+            chapter_pdf_comparison_path = chapter_dir / "chapter_x_lag_cosine_pdf_comparison.png"
+            fig.savefig(chapter_pdf_comparison_path, dpi=150)
+            plt.close(fig)
+            created_files.append(str(Path("chapters") / chapter_pdf_comparison_path.name))
+
         fig, axes = plt.subplots(2, 2, figsize=(14, 10))
         for chapter in per_chapter_plot_data:
             label = f"Ch {chapter['chapter_index'] + 1}"
@@ -934,6 +1044,71 @@ def save_plots(
             fig.savefig(chapter_curve_path, dpi=150)
             plt.close(fig)
             created_files.append(str(Path("chapters") / chapter_curve_path.name))
+
+            fig, ax = plt.subplots(figsize=(6, 4))
+            standardized_bins = np.linspace(-6.0, 6.0, 73)
+            lag_items = [(lag, samples) for lag, samples in chapter["x_lag_cosine_samples"].items() if len(samples) > 0]
+            lag_count = len(lag_items)
+            for index, (lag, samples) in enumerate(lag_items):
+                if len(samples) == 0:
+                    continue
+                sample_mean = float(np.mean(samples))
+                sample_std = float(np.std(samples))
+                if sample_std <= 1e-12:
+                    continue
+                standardized_samples = (samples - sample_mean) / sample_std
+                color_value = 0.25 + 0.65 * (index / max(lag_count - 1, 1))
+                line_color = plt.cm.Blues(color_value)
+                centers, counts = histogram_bin_centers(standardized_samples, bins=standardized_bins, density=True)
+                valid = counts > 0
+                if not np.any(valid):
+                    continue
+                ax.plot(
+                    centers[valid],
+                    counts[valid],
+                    color=line_color,
+                    label=f"lag {lag}",
+                    linewidth=1.2,
+                )
+            gaussian_x = np.linspace(-6.0, 6.0, 400)
+            gaussian_pdf = np.exp(-0.5 * gaussian_x ** 2) / np.sqrt(2.0 * np.pi)
+            ax.plot(
+                gaussian_x,
+                gaussian_pdf,
+                color="black",
+                linestyle="--",
+                linewidth=1.4,
+                label="N(0,1)",
+            )
+            ax.set_xlim(-4,4)
+            ax.set_ylim(1e-4, 1.0)
+            ax.set_title(f"{chapter_label} PDF of standardized cos(x_t, x_{{t+lag}})")
+            ax.set_xlabel(r"$(x-\mu)/\sigma$")
+            ax.set_ylabel("Density")
+            ax.set_yscale("log")
+            ax.legend(fontsize=7, ncol=3)
+            ax.grid(True, alpha=0.2)
+            fig.tight_layout()
+            chapter_cosine_pdf_path = chapter_dir / f"{chapter_label}_x_lag_cosine_pdfs.png"
+            fig.savefig(chapter_cosine_pdf_path, dpi=150)
+            plt.close(fig)
+            created_files.append(str(Path("chapters") / chapter_cosine_pdf_path.name))
+
+            fig, ax = plt.subplots(figsize=(6, 4))
+            lag_std_items = [(lag, std_value) for lag, std_value in chapter["x_lag_cosine_std"].items() if std_value > 0]
+            if lag_std_items:
+                lags = [item[0] for item in lag_std_items]
+                std_values = [item[1] for item in lag_std_items]
+                ax.plot(lags, std_values, marker="o", color="#1f77b4", linewidth=1.6)
+            ax.set_title(f"{chapter_label} Std of cos(x_t, x_{{t+lag}})")
+            ax.set_xlabel("Lag")
+            ax.set_ylabel("Std")
+            ax.grid(True, alpha=0.25)
+            fig.tight_layout()
+            chapter_cosine_std_path = chapter_dir / f"{chapter_label}_x_lag_cosine_std.png"
+            fig.savefig(chapter_cosine_std_path, dpi=150)
+            plt.close(fig)
+            created_files.append(str(Path("chapters") / chapter_cosine_std_path.name))
 
     return created_files
 
