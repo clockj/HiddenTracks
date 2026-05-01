@@ -40,34 +40,192 @@ Our approach treats the embedding space as a physical system:
 
 \subsection{Tokenization and Embedding}
 
-Text is converted to tokens and embedded:
+ChatGPT-style and Claude-style assistants are typically implemented as decoder-only autoregressive transformers. The chat interface, system prompt, user prompt, tool traces, and prior assistant responses are first serialized into a single token sequence. If the token IDs are denoted by
 \begin{align}
-    \text{``Hello world''} \xrightarrow{\text{tokenize}} [t_1, t_2] \xrightarrow{\text{embed}} [\vb{x}_1, \vb{x}_2]
+    \tau_{1:t} = (\tau_1, \tau_2, \ldots, \tau_t), \qquad \tau_i \in \{1, \ldots, V\},
 \end{align}
-where $\vb{x}_i \in \mathbb{R}^d$ with $d \sim 768$ to $12288$.
+then tokenization and input embedding are
+\begin{align}
+    \text{``Hello world''} \xrightarrow{\text{tokenize}} [\tau_1, \tau_2] \xrightarrow{\text{embed}} [\vb{x}_1^{(0)}, \vb{x}_2^{(0)}].
+\end{align}
+Let $E \in \mathbb{R}^{V \times d}$ be the token embedding matrix and $\vb{p}_i \in \mathbb{R}^d$ be the positional encoding at position $i$. The input to the first transformer layer is
+\begin{align}
+    \vb{x}_i^{(0)} = E_{\tau_i} + \vb{p}_i,
+\end{align}
+where $E_{\tau_i}$ is the row of $E$ selected by token $\tau_i$, and typically $d \sim 768$ to $12288$.
+
+Thus, the initial embedding vector does not yet determine the next word by itself. It is only the first state in a context-dependent computation.
 
 \subsection{Transformer Processing}
 
-Each layer applies self-attention and feed-forward operations:
+At layer $\ell \in \{1, \ldots, L\}$, each position $i$ is updated by masked self-attention and a feed-forward block. For one attention head,
 \begin{align}
-    \text{Attention}(Q, K, V) &= \text{softmax}\left(\frac{QK^\top}{\sqrt{d_k}}\right) V \\
-    Q &= XW^Q, \quad K = XW^K, \quad V = XW^V
+    \vb{q}_i^{(\ell)} &= W_Q^{(\ell)} \vb{x}_i^{(\ell-1)}, \\
+    \vb{k}_j^{(\ell)} &= W_K^{(\ell)} \vb{x}_j^{(\ell-1)}, \\
+    \vb{v}_j^{(\ell)} &= W_V^{(\ell)} \vb{x}_j^{(\ell-1)}.
+\end{align}
+Because the model is autoregressive, token $i$ may attend only to positions $j \le i$. The masked attention weights are
+\begin{align}
+    \alpha_{ij}^{(\ell)}
+    = \frac{\exp\!\left(\frac{\vb{q}_i^{(\ell)} \cdot \vb{k}_j^{(\ell)}}{\sqrt{d_k}}\right) \mathbf{1}_{j \le i}}
+    {\sum_{m=1}^{i} \exp\!\left(\frac{\vb{q}_i^{(\ell)} \cdot \vb{k}_m^{(\ell)}}{\sqrt{d_k}}\right)}.
+\end{align}
+The head output is a weighted average of past value vectors,
+\begin{align}
+    \vb{o}_i^{(\ell)} = \sum_{j=1}^{i} \alpha_{ij}^{(\ell)} \vb{v}_j^{(\ell)}.
+\end{align}
+With multiple heads, their outputs are concatenated and linearly mixed; then a feed-forward network is applied through the residual stream:
+\begin{align}
+    \tilde{\vb{x}}_i^{(\ell)} &= \vb{x}_i^{(\ell-1)} + \mathrm{MHA}^{(\ell)}\!\left(\vb{x}_{1:i}^{(\ell-1)}\right), \\
+    \vb{x}_i^{(\ell)} &= \tilde{\vb{x}}_i^{(\ell)} + \mathrm{FFN}^{(\ell)}\!\left(\tilde{\vb{x}}_i^{(\ell)}\right).
+\end{align}
+
+After $L$ layers, the last-position hidden state $\vb{h}_t = \vb{x}_t^{(L)}$ is a nonlinear function of the entire prefix $\tau_{1:t}$:
+\begin{align}
+    \vb{h}_t = F_\theta(\tau_{1:t}).
 \end{align}
 
 \subsection{Autoregressive Generation}
 
-Tokens are generated sequentially:
+The model does not output a word directly from the embedding vector. Instead, it converts the final hidden state $\vb{h}_t$ into a vector of vocabulary logits,
 \begin{align}
-    P(x_{t+1} | x_1, \ldots, x_t) = \text{softmax}(\vb{h}_t \cdot W_{\text{vocab}})
+    \vb{z}_t = W_{\text{out}} \vb{h}_t + \vb{b}_{\text{out}}, \qquad \vb{z}_t \in \mathbb{R}^{V},
 \end{align}
+where the $v$th component $z_{t,v}$ is the score for vocabulary item $v$. The next-token distribution is then
+\begin{align}
+    P(\tau_{t+1} = v \mid \tau_{1:t}) = \frac{\exp(z_{t,v}/T)}{\sum_{w=1}^{V} \exp(z_{t,w}/T)},
+\end{align}
+where $T > 0$ is the sampling temperature. At $T = 1$ this is the standard softmax; lower $T$ makes the distribution sharper.
+
+Equivalently, if $\vb{u}_v^\top$ denotes the $v$th row of $W_{\text{out}}$, then
+\begin{align}
+    z_{t,v} = \vb{u}_v^\top \vb{h}_t + b_v.
+\end{align}
+So each candidate next token competes by taking an inner product with the context vector $\vb{h}_t$. The neural network ``connects'' embeddings to final words by repeatedly transforming the residual stream until the last hidden state aligns strongly with the classifier vector of some vocabulary item.
+
+In many models, input and output embeddings are tied, so $W_{\text{out}} = E^\top$. Then
+\begin{align}
+    z_{t,v} = E_v \cdot \vb{h}_t + b_v,
+\end{align}
+which means the model chooses the next token by comparing the current contextual state with every vocabulary embedding direction.
+
+Generation is sequential:
+\begin{align}
+    P(\tau_{t+1:t+m} \mid \tau_{1:t}) = \prod_{s=1}^{m} P(\tau_{t+s} \mid \tau_{1:t+s-1}).
+\end{align}
+After one token is selected, it is appended to the context, the transformer recomputes the new final state, and the process repeats.
+
+\subsection{From Previous Context to Next Word}
+
+The essential mechanism is therefore
+\begin{align}
+    \tau_{1:t}
+    &\longrightarrow \left(\vb{x}_1^{(0)}, \ldots, \vb{x}_t^{(0)}\right)
+    \longrightarrow \left(\vb{x}_1^{(L)}, \ldots, \vb{x}_t^{(L)}\right)
+    \longrightarrow \vb{h}_t
+    \longrightarrow \vb{z}_t
+    \longrightarrow P(\tau_{t+1} \mid \tau_{1:t}).
+\end{align}
+Earlier tokens matter because they alter the attention weights and residual updates at every layer. A token that appears hundreds of positions earlier can still change the final probability distribution if its key and value vectors are given non-negligible attention weight by later positions.
+
+For chat assistants, the same mathematics applies. ``System'', ``user'', ``assistant'', tool outputs, and code files are simply parts of one long serialized prefix. The model predicts the next token conditioned on that entire prefix, not on an abstract dialogue state separate from the token sequence.
+
+\subsection{Embedding Models Versus Decoder LLMs}
+
+Embedding models and ChatGPT-style decoder models are closely related, but they are trained to solve different tasks. In both cases, text is tokenized, mapped into vectors, and processed by transformer layers to produce contextual hidden states. Thus both model classes build geometric representations in a high-dimensional space:
+\begin{align}
+    \tau_{1:t} \longrightarrow \left(\vb{x}_1^{(0)}, \ldots, \vb{x}_t^{(0)}\right) \longrightarrow \left(\vb{x}_1^{(L)}, \ldots, \vb{x}_t^{(L)}\right).
+\end{align}
+The main difference is what is done with those hidden states at the output.
+
+For an embedding model, the network usually returns either a pooled representation of the whole text,
+\begin{align}
+    \vb{e}(\tau_{1:t}) = \mathrm{Pool}\left(\vb{x}_1^{(L)}, \ldots, \vb{x}_t^{(L)}\right),
+\end{align}
+or a sequence of contextual vectors that are intended for retrieval, clustering, similarity search, reranking, or downstream analysis. The training objective is commonly contrastive or metric-based, so that semantically similar texts are mapped to nearby vectors:
+\begin{align}
+    \vb{e}(a) \cdot \vb{e}(b) \text{ is large when } a \text{ and } b \text{ are semantically related.}
+\end{align}
+
+For a decoder LLM, by contrast, the final hidden state at the last position is passed into a vocabulary classifier,
+\begin{align}
+    \vb{h}_t \longrightarrow \vb{z}_t = W_{\text{out}} \vb{h}_t + \vb{b}_{\text{out}} \longrightarrow P(\tau_{t+1} \mid \tau_{1:t}),
+\end{align}
+and the training objective is next-token prediction. The decoder is therefore optimized not merely to place similar texts nearby, but to preserve exactly the information needed to rank candidate future tokens.
+
+The similarity is that both models may contain very similar internal machinery: token embeddings, positional encodings, self-attention, feed-forward blocks, and a final contextual hidden-state representation. In some families, an embedding model is obtained by taking a generative backbone and replacing or bypassing the language-model head with a pooling or projection layer. This means the hidden-state geometry of embedding models and decoder models can still be strongly connected.
+
+The difference is that an embedding model does not usually expose a native next-token distribution over the vocabulary. If one wants to use it for generation, one must score candidate continuations indirectly, for example by appending a token candidate $v$, recomputing a contextual state,
+\begin{align}
+    \tau_{1:t} \oplus v \longrightarrow \vb{e}(\tau_{1:t} \oplus v),
+\end{align}
+and then defining an external score based on similarity, energy, or a learned dynamical rule. A decoder LLM avoids this repeated candidate evaluation because it has already learned a direct readout to all vocabulary items in parallel through $W_{\text{out}}$.
+
+The connection relevant to this work is therefore the following: both embedding models and decoder LLMs generate contextual trajectories in representation space, but only the decoder model comes with a built-in map from those trajectories to token probabilities. Our statistical-mechanics program studies whether some of the predictive structure normally used by the decoder head can instead be captured by simpler geometric or dynamical laws in the embedding trajectory itself.
 
 \subsection{KV-Cache}
 
-Due to causal masking, past key-value pairs are cached:
+During autoregressive generation, the model repeatedly extends the prefix by one token. Because of causal masking, the hidden state at position $t+1$ may depend on positions $1,\ldots,t+1$, but the already-computed representations of earlier positions do not need to change when a new token is appended. This is the key fact that makes key-value caching possible.
+
+For layer $\ell$ and head $h$, define the key and value vectors at position $j$ by
 \begin{align}
-    \text{Token } t \text{ attends only to } \{1, 2, \ldots, t\}
+    \vb{k}_{j,h}^{(\ell)} &= W_{K,h}^{(\ell)} \vb{x}_j^{(\ell-1)}, \\
+    \vb{v}_{j,h}^{(\ell)} &= W_{V,h}^{(\ell)} \vb{x}_j^{(\ell-1)}.
 \end{align}
-This enables efficient generation without recomputation.
+At decoding step $t$, the cache for that head and layer stores all previously computed keys and values,
+\begin{align}
+    K_{1:t,h}^{(\ell)} &= \left[\vb{k}_{1,h}^{(\ell)}, \vb{k}_{2,h}^{(\ell)}, \ldots, \vb{k}_{t,h}^{(\ell)}\right]^\top, \\
+    V_{1:t,h}^{(\ell)} &= \left[\vb{v}_{1,h}^{(\ell)}, \vb{v}_{2,h}^{(\ell)}, \ldots, \vb{v}_{t,h}^{(\ell)}\right]^\top.
+\end{align}
+
+When a new token $\tau_{t+1}$ is appended, the model computes only the new query, key, and value vectors for the new position:
+\begin{align}
+    \vb{q}_{t+1,h}^{(\ell)} &= W_{Q,h}^{(\ell)} \vb{x}_{t+1}^{(\ell-1)}, \\
+    \vb{k}_{t+1,h}^{(\ell)} &= W_{K,h}^{(\ell)} \vb{x}_{t+1}^{(\ell-1)}, \\
+    \vb{v}_{t+1,h}^{(\ell)} &= W_{V,h}^{(\ell)} \vb{x}_{t+1}^{(\ell-1)}.
+\end{align}
+The attention weights for the new position are then evaluated against the cached history:
+\begin{align}
+    \alpha_{t+1,j,h}^{(\ell)}
+    = \frac{\exp\!\left(\frac{\vb{q}_{t+1,h}^{(\ell)} \cdot \vb{k}_{j,h}^{(\ell)}}{\sqrt{d_k}}\right)}
+    {\sum_{m=1}^{t+1} \exp\!\left(\frac{\vb{q}_{t+1,h}^{(\ell)} \cdot \vb{k}_{m,h}^{(\ell)}}{\sqrt{d_k}}\right)},
+    \qquad j \le t+1,
+\end{align}
+and the head output is
+\begin{align}
+    \vb{o}_{t+1,h}^{(\ell)} = \sum_{j=1}^{t+1} \alpha_{t+1,j,h}^{(\ell)} \vb{v}_{j,h}^{(\ell)}.
+\end{align}
+After this step, the cache is updated by concatenation:
+\begin{align}
+    K_{1:t+1,h}^{(\ell)} = \mathrm{concat}\left(K_{1:t,h}^{(\ell)}, \vb{k}_{t+1,h}^{(\ell)}\right), \qquad
+    V_{1:t+1,h}^{(\ell)} = \mathrm{concat}\left(V_{1:t,h}^{(\ell)}, \vb{v}_{t+1,h}^{(\ell)}\right).
+\end{align}
+
+The important point is that the model does \emph{not} need to recompute the keys and values of tokens $1,\ldots,t$ after generating token $t+1$. Causal masking guarantees that those older representations were already computed using only earlier context available at the time. Therefore the cached tensors remain valid for all future decoding steps.
+
+This changes the cost of generation substantially. Without a KV-cache, at each new step one would rerun attention over the entire prefix at every layer, repeatedly rebuilding all previous keys and values. If the sequence length is $T$, this repeated recomputation leads to roughly quadratic-to-cubic total work across the whole decode, depending on which operations are counted. With KV-cache, each new token still attends to all previous positions, so one-step attention cost remains $O(t)$ at step $t$, but the model avoids recomputing the old projections and hidden states. The total decode cost becomes the sum of incremental steps,
+\begin{align}
+    \sum_{t=1}^{T} O(t) = O(T^2),
+\end{align}
+for the attention interactions, rather than paying an additional full-prefix recomputation at every step. In practice this is the difference between usable chat latency and an impractically slow decoder.
+
+The tradeoff is memory. For each layer and head, the system must store keys and values for every generated position. If there are $L$ layers, $H$ heads, sequence length $T$, and per-head dimension $d_k$, the cache memory scales approximately as
+\begin{align}
+    O\!\left(L T H d_k\right)
+\end{align}
+for keys and the same again for values. Thus long conversations are limited not only by compute but also by the memory footprint of the cache.
+
+For ChatGPT-style systems, KV-cache is essential because the model generates one token at a time in an interactive loop. A chat session with system instructions, prior user turns, prior assistant turns, tool outputs, and retrieved context is serialized into one long prefix. When the assistant emits the next token, the server does not recompute the entire conversation from scratch. Instead, for each transformer layer it reuses the cached $K$ and $V$ tensors from the existing conversation and computes only the new-token activations. This is why streaming responses can be produced with low per-token latency even when the prompt history is long.
+
+Conceptually, the decode loop with cache is
+\begin{align}
+    \text{prefix } \tau_{1:t}
+    &\longrightarrow \left\{K_{1:t}^{(\ell)}, V_{1:t}^{(\ell)}\right\}_{\ell=1}^{L} \\
+    &\longrightarrow \tau_{t+1} \\
+    &\longrightarrow \left\{K_{1:t+1}^{(\ell)}, V_{1:t+1}^{(\ell)}\right\}_{\ell=1}^{L} \\
+    &\longrightarrow \tau_{t+2} \longrightarrow \cdots.
+\end{align}
+So the cache is not an optional optimization layered on top of the model. It is part of the standard systems-level implementation that makes decoder-only language models practical for real-time chat.
 
 %=============================================================================
 \section{Variable Definitions}
