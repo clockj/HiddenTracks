@@ -789,6 +789,144 @@ Figure~\ref{fig:phase1_global} summarizes the global norm and lag-correlation me
 \end{figure}
 
 %=============================================================================
+\section{Phase-2: Shell Transport and Rotation Analysis}
+%=============================================================================
+
+The phase-1 results suggest a more specific dynamical picture. The norm $\|\vb{x}_t\|$ is stable, the position-lag cosine curves are reproducible, and the raw velocity field $\vb{v}_t = \vb{x}_{t+1}-\vb{x}_t$ is a poor variable for a simple recurrence law. This motivates a shell-based description in which the hidden state is separated into radius and direction,
+\begin{align}
+    \vb{x}_t = r_t \vb{u}_t, \qquad r_t = \|\vb{x}_t\|_2, \qquad \|\vb{u}_t\|_2 = 1.
+\end{align}
+The new phase-2 code is implemented in \texttt{7\_phase2\_rotation\_analysis.py}. It reuses the same segmentation and hidden-state extraction path as phase 1, but it fits transport maps on the normalized direction variable $\vb{u}_t$ rather than on the raw velocity.
+
+\subsection{Phase-2 Model Definition}
+
+The basic idea is to test whether the one-step directional dynamics can be approximated by a low-dimensional affine transport law. First, the unit vectors $\vb{u}_t$ are projected into a PCA coordinate $\vb{z}_t \in \mathbb{R}^k$. In the current run we used $k=16$. Then we fit
+\begin{align}
+    \vb{z}_{t+1} \approx W \vb{z}_t + \vb{b}.
+\end{align}
+This matrix is then decomposed by polar decomposition,
+\begin{align}
+    W = RQ,
+\end{align}
+where $R$ is the nearest orthogonal matrix and $Q$ is the symmetric stretch part. In this language, $R$ is the candidate ``rotation'' and $Q$ measures contraction and extension along the learned shell coordinates.
+
+The radial dynamics are modeled separately using a scalar autoregression on the log-radius,
+\begin{align}
+    \log r_{t+1} \approx a + \beta \log r_t.
+\end{align}
+Thus the phase-2 ansatz is not a pure rigid rotation. It is a stochastic shell transport model with three ingredients:
+\begin{align}
+    \vb{z}_{t+1} &= W\vb{z}_t + \vb{b} + \boldsymbol{\eta}_t, \\
+    W &= RQ, \\
+    \log r_{t+1} &= a + \beta \log r_t + \epsilon_t.
+\end{align}
+
+\subsection{Run Configuration}
+
+To remain directly comparable with phase 1, the main saved phase-2 results reported here use the same first six chapters of Book I. The saved run in \texttt{Results/wealth\_phase2\_rotation\_first6} produced:
+\begin{itemize}
+    \item 6 chapters
+    \item 81 contiguous text segments
+    \item 20{,}593 transition pairs $(\vb{x}_t,\vb{x}_{t+1})$
+    \item a 16-dimensional PCA shell coordinate for the transport fit
+\end{itemize}
+
+The shell statistics are numerically close to phase 1:
+\begin{align}
+    \mathbb{E}[\|\vb{x}_t\|] &\approx 101.16, & \mathrm{Std}(\|\vb{x}_t\|) &\approx 2.89, \\
+    \mathbb{E}[\theta_t] &\approx 0.927 \text{ rad}, & \mathrm{Std}(\theta_t) &\approx 0.196 \text{ rad},
+\end{align}
+where
+\begin{align}
+    \theta_t = \arccos\!\left(\vb{u}_t \cdot \vb{u}_{t+1}\right)
+\end{align}
+is the one-step angular displacement on the shell. The mean log-radius increment is essentially zero,
+\begin{align}
+    \mathbb{E}[\log r_{t+1} - \log r_t] \approx 6.2 \times 10^{-5},
+\end{align}
+with standard deviation about $0.0447$.
+
+\subsection{Observed Results}
+
+The main observations from phase 2 are:
+\begin{enumerate}
+    \item \textbf{The shell picture is empirically consistent.} The norm remains tightly concentrated around a finite scale, while the angular step variable $\theta_t$ has a broad but well-defined distribution. This supports the claim that the dynamics are better viewed as motion on a sphere-like shell with weaker radial fluctuations.
+
+    \item \textbf{A low-dimensional transport map captures substantial shared structure.} In the global six-chapter fit, the affine transport in the 16-dimensional shell coordinates achieves
+    \begin{align}
+        R^2_z \approx 0.753,
+    \end{align}
+    which is much stronger than the phase-1 velocity predictor. Thus there is a meaningful low-dimensional one-step map once the state is projected to a shell coordinate.
+
+    \item \textbf{The transport is not a strong universal rigid rotation.} The in-sample directional cosine of the fitted transport is about $0.551$, while the identity baseline $\vb{u}_{t+1}\approx \vb{u}_t$ is about $0.588$. The rotation-only part $R$ performs slightly worse still, about $0.532$. Therefore, a single global rigid rotation is too restrictive as a direct predictor of the next hidden-state direction.
+
+    \item \textbf{The universal transport is real in low-dimensional coordinates, but weaker than persistence in raw direction space.} In chapter-held-out tests, the mean directional cosine of the universal shell map is about $0.409$, compared with about $0.582$ for the identity baseline and about $0.321$ for the shuffled control. However, in the PCA shell coordinates the same universal transport gives a mean held-out
+    \begin{align}
+        R^2_z \approx 0.449,
+    \end{align}
+    versus about $-0.182$ for identity and about $-0.504$ for shuffled targets. The correct interpretation is therefore that a universal low-rank correction exists, but it does not dominate the trivial one-step persistence of the direction itself.
+
+    \item \textbf{The stretch component is mild but nontrivial.} The singular values of $Q$ are mostly below but near $1$, with the largest around $1.10$ and the smallest around $0.076$. This indicates that the learned transport has one modestly expanding direction, many slightly contracting directions, and at least one strongly compressed mode. The shell dynamics are therefore better described as anisotropic transport than as a pure rotation.
+
+    \item \textbf{The inferred universal rotation angles are small.} The leading rotation eigen-angles are all small, with the first few nonzero values around $2.9 \times 10^{-4}$, $3.6 \times 10^{-3}$, $5.4 \times 10^{-3}$, $7.3 \times 10^{-3}$, and $1.18 \times 10^{-2}$ radians. This again argues against a large deterministic spin as the dominant one-step law.
+
+    \item \textbf{The stochastic residual is structured, not isotropic.} The residual covariance after fitting the global transport has trace ratio about $0.247$ relative to the total shell-coordinate covariance and anisotropy about $4.78$. Hence the unexplained part is not just small white noise; it still has preferred directions.
+
+    \item \textbf{The radial dynamics are weak.} The global log-radius autoregression gives only
+    \begin{align}
+        R^2_{\log r} \approx 0.027,
+    \end{align}
+    and the held-out chapter average is about $0.021$. So the extension/contraction channel exists, but it is a weak predictive effect at one-step resolution.
+
+    \item \textbf{Chapter-specific transports are stronger than the universal one.} When each chapter is fitted separately, the directional cosine rises to roughly $0.52$--$0.57$ and the shell-coordinate $R^2$ rises to roughly $0.62$--$0.72$. The mean chapter-to-chapter rotation distance is about $0.345$, with maximum about $0.420$. Therefore, there is some shared structure, but the rotation/stretch operator is not universal in a strong sense across these chapters.
+\end{enumerate}
+
+\subsection{Comments and Current Interpretation}
+
+At this point, the strongest supported phase-2 statement is the following:
+
+\begin{quote}
+The hidden-state trajectory is better modeled as transport on a nearly fixed-radius shell than as a raw velocity field. A low-dimensional affine transport law exists and is predictive in shell coordinates, but its universal part is not well approximated by a single rigid rotation. The best current model is a low-rank, anisotropic, stochastic transport with a weak radial channel and a substantial context-dependent residual.
+\end{quote}
+
+This sharpens the phase-1 interpretation. Phase 1 showed that geometry is more stable than velocity; phase 2 shows a concrete reason why. The direction variable $\vb{u}_t$ carries reproducible low-dimensional structure, but the one-step evolution is closer to ``persistence plus structured correction'' than to ``apply one universal rotation matrix.'' In particular:
+\begin{itemize}
+    \item the universal transport is useful in PCA shell coordinates,
+    \item the rigid-rotation part alone is too weak,
+    \item chapter-specific operators are noticeably stronger,
+    \item and the residual noise still has nontrivial anisotropy.
+\end{itemize}
+
+So the natural next model class is not a single fixed matrix $R$, but a local or state-dependent operator field $W(\vb{z}_t)$, possibly together with a state-dependent residual covariance $\Sigma(\vb{z}_t)$. In physical language, the data support a stochastic drift on the shell with anisotropic diffusion more than a deterministic global rotor.
+
+\subsection{Figures}
+
+Figure~\ref{fig:phase2_stepstats} shows the one-step shell observables: the angular-step PDF and the log-radius increment PDF. Figure~\ref{fig:phase2_transport} summarizes the held-out universal shell transport together with the stretch spectrum of the learned map. Figure~\ref{fig:phase2_structure} shows the chapter-to-chapter distance matrix for the inferred rotations together with the norm distribution of the residual shell noise.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.49\textwidth]{../Results/wealth_phase2_rotation_first6/step_statistics.png}
+\caption{Phase-2 shell observables for the first six chapters. Left: the one-step angular displacement on the normalized shell has a broad but well-defined distribution centered near $0.93$ radians. Right: the log-radius increment is centered very close to zero, confirming that the dynamics are dominated by directional motion with comparatively weak radial drift.}
+\label{fig:phase2_stepstats}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.49\textwidth]{../Results/wealth_phase2_rotation_first6/holdout_transport.png}
+\includegraphics[width=0.49\textwidth]{../Results/wealth_phase2_rotation_first6/stretch_spectrum.png}
+\caption{Phase-2 predictive summary. Left: in chapter-held-out tests, the universal shell transport beats the shuffled control strongly and is predictive in low-dimensional coordinates, but it does not beat the identity baseline in raw directional cosine. Right: the singular values of the stretch part $Q$ cluster near but below $1$, with one weakly expanding mode and one strongly contracting mode, indicating anisotropic transport rather than a pure rigid rotation.}
+\label{fig:phase2_transport}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.49\textwidth]{../Results/wealth_phase2_rotation_first6/chapter_rotation_distance.png}
+\includegraphics[width=0.49\textwidth]{../Results/wealth_phase2_rotation_first6/residual_noise_norms.png}
+\caption{Universality and stochasticity diagnostics. Left: chapter-to-chapter distances between the fitted rotation parts are substantial, showing that the operator is not universal in a strong chapter-independent sense. Right: the residual shell noise has a nontrivial norm distribution; together with the anisotropic residual covariance, this supports a stochastic transport picture with structured noise rather than an exact deterministic map.}
+\label{fig:phase2_structure}
+\end{figure}
+
+%=============================================================================
 \section{Future Directions}
 %=============================================================================
 
