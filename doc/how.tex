@@ -927,6 +927,236 @@ Figure~\ref{fig:phase2_stepstats} shows the one-step shell observables: the angu
 \end{figure}
 
 %=============================================================================
+\section{Phase-3: Same-Word Context Sensitivity}
+%=============================================================================
+
+The first two phases treated the hidden-state trajectory primarily as a token-level dynamical system. Phase 3 asks a more semantic question: how much does the final-layer hidden state of the \emph{same surface word} move when it is placed in different contexts? This is the first phase aimed directly at the relation between contextual geometry and meaning variation.
+
+The new code is implemented in \texttt{8\_phase3\_context\_meaning\_analysis.py}. For each repeated word, the script extracts the final-layer hidden state of the aligned token span in many occurrences across \textit{The Wealth of Nations}, compares those contextual vectors to the embedding of the isolated word alone, and also compares contextual occurrences to one another. This yields two complementary diagnostics:
+\begin{align}
+    c_{\mathrm{iso}}(w) &= \frac{1}{N_w} \sum_{n=1}^{N_w} \cos\!\left(\vb{x}^{\mathrm{context}}_{w,n}, \vb{x}^{\mathrm{isolated}}_w\right), \\
+    c_{\mathrm{ctx}}(w) &= \frac{2}{N_w(N_w-1)} \sum_{1 \leq m < n \leq N_w} \cos\!\left(\vb{x}^{\mathrm{context}}_{w,m}, \vb{x}^{\mathrm{context}}_{w,n}\right),
+\end{align}
+where $N_w$ is the number of sampled occurrences of word $w$. The first quantity measures drift away from the isolated-word baseline; the second measures how tightly the contextual uses of the same word cluster.
+
+\subsection{Run Configuration}
+
+The saved run in \texttt{Results/wealth\_phase3\_context\_meaning} used the full book and produced:
+\begin{itemize}
+    \item 33 chapters
+    \item 40 repeated words after filtering
+    \item 480 contextual occurrences in total
+    \item 512-token maximum context budget per request
+    \item 180-word centered windows as the effective context representation
+\end{itemize}
+
+In this run, every analyzed occurrence used the \texttt{chapter\_window} mode rather than the literal full chapter. Thus the results should be interpreted as \emph{mesoscopic context sensitivity}: the same word was compared across substantial local windows, but not across the entire chapter at once.
+
+\subsection{Observed Results}
+
+The global phase-3 averages are:
+\begin{align}
+    \mathbb{E}[\cos(\vb{x}^{\mathrm{context}}, \vb{x}^{\mathrm{isolated}})] &\approx 0.370, \\
+    \mathrm{median}[\cos(\vb{x}^{\mathrm{context}}, \vb{x}^{\mathrm{isolated}})] &\approx 0.371, \\
+    \mathbb{E}[\|\vb{x}^{\mathrm{context}} - \vb{x}^{\mathrm{isolated}}\|] &\approx 110.44, \\
+    \mathbb{E}[c_{\mathrm{ctx}}(w)] &\approx 0.493, \\
+    \mathbb{E}[c_{\mathrm{within\,chapter}}(w)] &\approx 0.507.
+\end{align}
+
+These numbers imply three immediate facts.
+\begin{enumerate}
+    \item \textbf{The isolated-word embedding is not a good approximation to the contextual state.} A mean cosine near $0.37$ is far below a near-identity match. Even for the same surface form, the final hidden state in running text is typically strongly displaced relative to the single-word baseline.
+
+    \item \textbf{Contextual occurrences of the same word do cluster, but only moderately.} The average pairwise cosine among contextual uses is about $0.49$. So the model does preserve a word-specific geometric identity across contexts, but that identity is only partial rather than rigid.
+
+    \item \textbf{Within-chapter reuse is not dramatically more stable than cross-chapter reuse.} The mean within-chapter pairwise cosine is only slightly higher than the overall pairwise contextual cosine ($0.507$ versus $0.493$). This suggests that much of the variation is driven by local argumentative role and sentence-level use, not only by large chapter-to-chapter topic shifts.
+\end{enumerate}
+
+The most context-sensitive repeated words in this run are mostly discourse-connective or highly relational terms. The lowest mean cosine-to-isolated scores are:
+\begin{align}
+    \texttt{therefore} &\approx 0.181, &
+    \texttt{upon} &\approx 0.198, &
+    \texttt{either} &\approx 0.208, \\
+    \texttt{always} &\approx 0.223, &
+    \texttt{different} &\approx 0.229.
+\end{align}
+These words are not tied to one concrete referent; their hidden states are shaped strongly by discourse function, nearby syntax, and the semantic relation currently being expressed.
+
+By contrast, more content-heavy economic nouns and field terms are much closer to their isolated baselines and form tighter contextual clusters. Examples include
+\begin{align}
+    \texttt{gold} &\approx 0.554, &
+    \texttt{stock} &\approx 0.537, &
+    \texttt{profit} &\approx 0.522, \\
+    \texttt{land} &\approx 0.511, &
+    \texttt{capital} &\approx 0.546.
+\end{align}
+This does not mean that these words are context-free. It means that, in this corpus, their contextual states remain more tightly anchored around a comparatively stable semantic direction.
+
+The strongest within-chapter variations occur for words such as \texttt{produce}, \texttt{either}, \texttt{particular}, \texttt{always}, and \texttt{different}, whose within-chapter pairwise contextual cosine lies only around $0.25$--$0.32$. This is important: even when the broader chapter topic is held roughly fixed, the same word can still move substantially in hidden-state space depending on its sentence-level role.
+
+\subsection{Comments and Current Interpretation}
+
+The strongest supported phase-3 statement is the following:
+
+\begin{quote}
+The final hidden state of a word is not a fixed lexical vector plus small noise. It is a context-shaped state in which the surface form provides only a partial anchor. Content words retain a more stable geometric core, while connective and relational words are bent strongly by local context and discourse role.
+\end{quote}
+
+This sharpens the interpretation of the earlier phases. Phase 1 established that the trajectory has stable norm and lag structure. Phase 2 showed that directional transport on a shell is more informative than raw velocity. Phase 3 now shows that the state variable itself carries a mixture of lexical identity and contextual deformation. In particular:
+\begin{itemize}
+    \item the same word in context is usually far from its isolated baseline,
+    \item repeated contextual uses of the same word are only moderately clustered,
+    \item discourse markers and relational terms are the least stable words,
+    \item and within-chapter variation is still substantial.
+\end{itemize}
+
+So the natural next model is not ``one word, one embedding,'' but something closer to a conditional field
+\begin{align}
+    \vb{x}_{w,t} \approx \vb{e}_w + \Delta_w(\text{local context}, \text{syntactic role}, \text{topic state}),
+\end{align}
+where $\vb{e}_w$ is a lexical anchor and $\Delta_w$ is a structured context deformation. If a simpler predictive law exists for generation or meaning tracking, it likely has to model this deformation term explicitly rather than trying to extrapolate from a static word vector alone.
+
+\subsection{Figures}
+
+Figure~\ref{fig:phase3_global} summarizes the global distribution of context drift from the isolated-word baseline together with the words that drift most strongly. Figure~\ref{fig:phase3_structure} shows the within-chapter instability ranking and the drift-versus-stability scatter across all analyzed words.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.49\textwidth]{../Results/wealth_phase3_context_meaning/isolated_cosine_histogram.png}
+\includegraphics[width=0.49\textwidth]{../Results/wealth_phase3_context_meaning/top_context_sensitive_words.png}
+\caption{Global phase-3 context-sensitivity diagnostics. Left: histogram of cosine similarity between each contextual occurrence and the isolated-word embedding of the same surface form. The mass is concentrated far below $1$, showing that contextual hidden states are typically not close to the isolated baseline. Right: the repeated words with the largest average context drift, measured by $1-c_{\mathrm{iso}}(w)$. The most sensitive words are mainly discourse markers and relational terms.}
+\label{fig:phase3_global}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.49\textwidth]{../Results/wealth_phase3_context_meaning/within_chapter_variation.png}
+\includegraphics[width=0.49\textwidth]{../Results/wealth_phase3_context_meaning/context_drift_scatter.png}
+\caption{Structure of same-word variation. Left: words with the weakest within-chapter clustering, ranked by $1-c_{\mathrm{within\,chapter}}(w)$. Even inside one chapter, some words move substantially across sentence-level uses. Right: each point is one repeated word, plotted by mean cosine to the isolated baseline on the horizontal axis and mean pairwise contextual cosine on the vertical axis. Words in the lower-left corner are the most context-sensitive: they drift far from isolation and do not cluster tightly across uses.}
+\label{fig:phase3_structure}
+\end{figure}
+
+%=============================================================================
+\section{Phase-4: Left and Right Context Length Around Fixed Word Pairs}
+%=============================================================================
+
+Phase 3 showed that the hidden state of a word is strongly deformed by context, but it did not say 
+\emph{how far} that context extends or whether the dependence is symmetric in the past and future directions. Phase 4 therefore studies a more local observable: the cosine similarity between two words taken from the same original text span, while varying how much context is included before the first word and after the second word.
+
+The new code is implemented in \texttt{9\_phase4\_neighbor\_context\_analysis.py}. For a lag $k \geq 1$, let the two target words be the words at positions $t$ and $t+k$ in the original text. For left-context length $L$ and right-context length $R$, the script forms one unmodified text span that starts $L$ words before the first target and ends $R$ words after the second target. Crucially, the words between the two targets are kept exactly as they appear in the source text. Thus, for larger lags, the intervening words are \emph{not} replaced, removed, or shuffled.
+
+If the contextual hidden states extracted for the two aligned target spans are denoted by $\vb{x}_{t}^{(k;L,R)}$ and $\vb{x}_{t+k}^{(k;L,R)}$, the phase-4 observable is
+\begin{align}
+    c_{t}^{(k;L,R)} = \cos\!\left(\vb{x}_{t}^{(k;L,R)}, \, \vb{x}_{t+k}^{(k;L,R)}\right).
+\end{align}
+For each lag and context setting we measure the empirical mean and standard deviation,
+\begin{align}
+    \mu_{k;L,R} &= \mathbb{E}\left[c_{t}^{(k;L,R)}\right],
+    &
+    \sigma_{k;L,R} &= \mathrm{Std}\left[c_{t}^{(k;L,R)}\right],
+\end{align}
+and for the PDF plots we also use the standardized variable
+\begin{align}
+    z_{t}^{(k;L,R)} = \frac{c_{t}^{(k;L,R)} - \mu_{k;L,R}}{\sigma_{k;L,R}}.
+\end{align}
+The plotted density of $z$ is shown on a log scale and compared against the standard Gaussian reference $\mathcal{N}(0,1)$.
+
+\subsection{Run Configuration}
+
+The saved run in \texttt{Results/wealth\_phase4\_neighbor\_context} used the full book and produced:
+\begin{itemize}
+    \item 33 chapters,
+    \item 6 lags: $k \in \{1,2,3,4,5,10\}$,
+    \item 1500 sampled word pairs per lag, for 9000 sampled lagged pairs in total,
+    \item context-length sweeps $L,R \in \{0,1,2,4,8,16,32,64,100\}$,
+    \item a 512-token maximum context budget per request,
+    \item and a fixed-left sweep with $L=16$ while varying the latter-context length $R$.
+\end{itemize}
+
+This phase separates two questions:
+\begin{enumerate}
+    \item How much does additional \emph{previous} context increase the cosine structure between the two words when no latter context is included?
+    \item Once a moderate previous context is already present, does additional \emph{latter} context strengthen or weaken that structure?
+\end{enumerate}
+
+\subsection{Observed Results}
+
+The clearest phase-4 pattern is that previous context helps at first, then saturates, while additional latter context does not create a comparable gain.
+
+For the left-only sweep $R=0$, the mean cosine rises substantially between $L=0$ and $L \approx 8$--$16$, then flattens and often declines slightly by $L=64$--$100$. Representative values are:
+\begin{align}
+    \mu_{1;0,0} &\approx 0.536, & \mu_{1;16,0} &\approx 0.609, & \mu_{1;100,0} &\approx 0.596, \\
+    \mu_{2;0,0} &\approx 0.501, & \mu_{2;16,0} &\approx 0.567, & \mu_{2;100,0} &\approx 0.550, \\
+    \mu_{3;0,0} &\approx 0.488, & \mu_{3;16,0} &\approx 0.540, & \mu_{3;100,0} &\approx 0.527, \\
+    \mu_{5;0,0} &\approx 0.492, & \mu_{5;16,0} &\approx 0.524, & \mu_{5;100,0} &\approx 0.511, \\
+    \mu_{10;0,0} &\approx 0.490, & \mu_{10;16,0} &\approx 0.498, & \mu_{10;100,0} &\approx 0.483.
+\end{align}
+
+Thus the beneficial context scale is short and predominantly left-sided. It is strongest for lag $1$, still visible for lags $2$ and $3$, and much weaker by lag $10$.
+
+For the fixed-left sweep with $L=16$, increasing latter context usually lowers the mean cosine instead of raising it:
+\begin{align}
+    \mu_{1;16,0} &\approx 0.609, & \mu_{1;16,100} &\approx 0.574, \\
+    \mu_{2;16,0} &\approx 0.567, & \mu_{2;16,100} &\approx 0.534, \\
+    \mu_{3;16,0} &\approx 0.540, & \mu_{3;16,100} &\approx 0.507, \\
+    \mu_{5;16,0} &\approx 0.524, & \mu_{5;16,100} &\approx 0.489, \\
+    \mu_{10;16,0} &\approx 0.498, & \mu_{10;16,100} &\approx 0.461.
+\end{align}
+
+So future context does affect the pair geometry, but mostly by broadening or perturbing it rather than by increasing average alignment.
+
+The standard deviation grows with context length in both sweeps. For example, at lag $1$ the left-only width grows from about $0.099$ at $L=0$ to about $0.132$ at $L=100$, while at lag $10$ it grows from about $0.126$ to about $0.146$. Therefore, longer context does not simply sharpen a fixed law; it also increases the heterogeneity of the contextual deformation.
+
+The standardized log-PDF plots show a second regularity. After recentering and rescaling each setting by its own $(\mu,\sigma)$, the densities become much more comparable across context lengths than the raw cosine values themselves. However, the comparison to the dashed $\mathcal{N}(0,1)$ curve shows that the distributions are not exactly Gaussian: the center is often reasonably close, but the shoulders and tails remain visibly non-Gaussian.
+
+\subsection{Comments and Current Interpretation}
+
+The strongest supported phase-4 statement is the following:
+
+\begin{quote}
+The local relational geometry between nearby words is driven mainly by a short left context, with a useful scale of roughly $8$--$16$ words. Additional right context does not strengthen this geometry on average and often weakens it, while longer context in either direction increases the variance of the observable.
+\end{quote}
+
+This matters for prediction. If one hopes to derive a simpler law for next-word behavior or short-range context flow, the natural candidate is not a symmetric window law but a \emph{causal left-conditioned law}. Phase 4 suggests that much of the exploitable signal is already present in a relatively short previous context, whereas the latter context mainly reveals how strongly the local state can still be deformed by surrounding discourse.
+
+This also sharpens the interpretation of the earlier phases:
+\begin{itemize}
+    \item Phase 1 showed that local lag geometry is reproducible.
+    \item Phase 2 showed that short-step transport is structured but not captured by a naive constant-velocity rule.
+    \item Phase 3 showed that words are context-shaped rather than static lexical vectors.
+    \item Phase 4 now shows that this context shaping is strongly asymmetric: the mean local pair geometry is built mostly from the preceding text, while the following text acts more like a source of dispersion than a source of stronger alignment.
+\end{itemize}
+
+Therefore, a plausible reduced model for short-range generation would not try to encode arbitrarily long context uniformly. Instead, it should combine:
+\begin{enumerate}
+    \item a short left-context backbone that captures the main shift in the mean local geometry,
+    \item a lag-dependent width or noise model that accounts for the growing dispersion,
+    \item and non-Gaussian residual corrections, since the standardized PDFs do not collapse exactly to $\mathcal{N}(0,1)$.
+\end{enumerate}
+
+\subsection{Figures}
+
+Figure~\ref{fig:phase4_previous} shows representative previous-context sweeps for lags $1$, $5$, and $10$. Figure~\ref{fig:phase4_latter} shows the corresponding latter-context sweeps with fixed previous context $L=16$. Each panel contains the mean curve, the standard-deviation curve, and the standardized PDF on a log scale together with the black dashed Gaussian reference.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.32\textwidth]{../Results/wealth_phase4_neighbor_context/previous_context_only_lag_1_sweep.png}
+\includegraphics[width=0.32\textwidth]{../Results/wealth_phase4_neighbor_context/previous_context_only_lag_5_sweep.png}
+\includegraphics[width=0.32\textwidth]{../Results/wealth_phase4_neighbor_context/previous_context_only_lag_10_sweep.png}
+\caption{Phase-4 previous-context sweeps for representative lags. Each image summarizes one lag. As the previous-context length increases with no latter context, the mean cosine rises quickly at short lengths, then saturates and often bends slightly downward by $64$--$100$ words. The width grows with context length, and the standardized PDFs are closer to one another than the raw densities but still show visible deviations from the dashed Gaussian reference, especially in the tails.}
+\label{fig:phase4_previous}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.32\textwidth]{../Results/wealth_phase4_neighbor_context/fixed_previous_plus_latter_context_lag_1_sweep.png}
+\includegraphics[width=0.32\textwidth]{../Results/wealth_phase4_neighbor_context/fixed_previous_plus_latter_context_lag_5_sweep.png}
+\includegraphics[width=0.32\textwidth]{../Results/wealth_phase4_neighbor_context/fixed_previous_plus_latter_context_lag_10_sweep.png}
+\caption{Phase-4 latter-context sweeps for representative lags with fixed previous context $L=16$. Adding latter context does not produce the same improvement as adding previous context. Instead, the mean cosine is typically flat to decreasing, while the width continues to grow. This asymmetry supports a causal interpretation in which the main short-range predictive structure is left-conditioned rather than symmetric in past and future context.}
+\label{fig:phase4_latter}
+\end{figure}
+
+%=============================================================================
 \section{Future Directions}
 %=============================================================================
 
